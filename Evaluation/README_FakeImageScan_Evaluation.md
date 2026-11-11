@@ -373,45 +373,9 @@ python VIBAIGC_eval.py \
 The script calculates the evaluation metrics separately for each held-out pair and reports their unweighted mean and sample standard deviation.
 
 
-## 4. Evaluation Metrics
 
-We report four metrics:
 
-### Accuracy
-
-```text
-Accuracy = (TP + TN) / (TP + TN + FP + FN)
-```
-
-### True Positive Rate (TPR)
-
-```text
-TPR = TP / (TP + FN)
-```
-
-### False Positive Rate (FPR)
-
-```text
-FPR = FP / (FP + TN)
-```
-
-### Area Under the ROC Curve (AUC)
-
-AUC is computed using continuous prediction scores and ground-truth labels.
-
-For the seven-fold LOGRSO evaluation, each metric is computed independently for every held-out pair.
-
-The aggregate value is reported as:
-
-```text
-Unweighted Mean ± Sample Standard Deviation
-```
-
-Each LOGRSO fold receives equal weight, regardless of test-set size.
-
-The mean fold AUC should not be confused with AUC computed from pooled image-level predictions.
-
-## 5. Main Evaluation Results
+## 4. Main Evaluation Results
 
 The following results are reported in the revised manuscript.
 
@@ -427,85 +391,14 @@ The following results are reported in the revised manuscript.
 | VIBAIGC | 80.01 ± 5.13 | 79.37 ± 6.80 | 19.34 ± 4.25 | 85.15 ± 4.75 |
 | **FakeImageScan** | **89.43 ± 2.39** | **91.31 ± 4.19** | **12.46 ± 1.47** | **94.90 ± 2.04** |
 
-## 6. External FLUX.1 / Flickr2K Evaluation
 
-We additionally evaluate FakeImageScan and the six baselines on an external benchmark consisting of:
-
-- 1,000 authentic photographs from Flickr2K.
-- 1,000 synthetic images generated using FLUX.1 [dev].
-
-The synthetic images are generated using:
-
-```text
-Generator: FLUX.1 [dev]
-Scheduler: FlowMatchEulerDiscreteScheduler
-Inference Steps: 50
-Guidance Scale: 3.5
-Generation Resolution: 1024 × 1024
-```
-
-Both authentic and synthetic images are resized to 512 × 512 pixels for the common evaluation preprocessing.
-
-No external test images are used for classifier training, adaptation, or threshold recalibration.
-
-### 6.1 FakeImageScan External Evaluation Files
-
-```text
-Flickr_Flux_FakeimageScan/
-├── Training_pairs/
-│   └── FLUX1_Flickr_training.xlsx
-└── Testing_pairs/
-    └── FLUX1_Flickr_testing.xlsx
-```
-
-The training workbook contains 6,000 records, and the external testing workbook contains 2,000 records.
-
-### 6.2 External Baseline Evaluation Files
-
-```text
-Flickr_Flux_Baselines/
-├── AEROBLADE.xlsx
-├── AIDE.xlsx
-├── LOTA.xlsx
-├── UFID.xlsx
-├── VIBAIGC.xlsx
-└── ZED.xlsx
-```
-
-Each baseline workbook contains 2,000 image-level prediction records.
-
-The continuous score columns are:
-
-| Baseline | Score Column |
-|---|---|
-| UFID | `UFID_Score` |
-| ZED | `ZED_Score` |
-| AEROBLADE | `AEROBLADE_Score` |
-| AIDE | `aide_score` |
-| LOTA | `Lota_score` |
-| VIBAIGC | `VIBAIGC_Score` |
-
-### 6.3 External Evaluation Results
-
-| Approach | Accuracy (%) | TPR (%) | FPR (%) | AUC (%) |
-|---|---:|---:|---:|---:|
-| UFID | 67.20 | 62.10 | 27.70 | 68.50 |
-| ZED | 71.95 | 70.10 | 26.20 | 76.73 |
-| AEROBLADE | 73.90 | 70.60 | 22.80 | 79.11 |
-| AIDE | 69.95 | 67.10 | 27.20 | 73.90 |
-| LOTA | 74.05 | 89.90 | 41.80 | 79.13 |
-| VIBAIGC | 79.05 | 78.60 | 20.50 | 85.11 |
-| **FakeImageScan** | **90.10** | **92.10** | **11.90** | **94.21** |
-
-These values correspond to the external zero-shot evaluation reported in Table III of the manuscript.
-
-## 7. Robustness Evaluation
+## 5. Robustness Evaluation
 
 We evaluate FakeImageScan under four common image degradations and two surrogate-transfer FGSM perturbation settings.
 
 The perturbation experiments preserve the original training configuration and evaluate the detector on altered test images.
 
-### 7.1 Dataset Structure
+### 5.1 Dataset Structure
 
 ```text
 Perturbation/
