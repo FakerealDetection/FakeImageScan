@@ -196,6 +196,49 @@ The script automatically creates the specified output directory and saves:
 All evaluation metrics are calculated independently for each held-out pair. The aggregate results are reported as the unweighted mean ± sample standard deviation across the seven folds, consistent with Table I and Table II of the manuscript.
 
 
+### 2.4 FakeImageScan External Zero-Shot Evaluation
+
+FakeImageScan is evaluated on an external FLUX.1 [dev]/Flickr2K benchmark consisting of 1,000 AI-generated images and 1,000 authentic images.
+
+**Training Dataset**
+
+```text
+Flickr_Flux_FakeimageScan/Training_pairs/FLUX1_Flickr_training.xlsx
+```
+
+**Testing Dataset**
+
+```text
+Flickr_Flux_FakeimageScan/Testing_pairs/FLUX1_Flickr_testing.xlsx
+```
+
+The training workbook contains 6,000 samples, while the external testing workbook contains 2,000 samples.
+
+The evaluation uses the same four FakeImageScan features and RBF-SVM classifier configuration as the main LOGRSO experiments.
+
+**Run Evaluation**
+
+From the `Evaluation/` directory:
+
+```bash
+python FakeimageScan_Zeroshot_eval.py \
+  --train-file "Flickr_Flux_FakeimageScan/Training_pairs/FLUX1_Flickr_training.xlsx" \
+  --test-file "Flickr_Flux_FakeimageScan/Testing_pairs/FLUX1_Flickr_testing.xlsx" \
+  --output-dir "Results/FakeimageScan_FLUX_Flickr"
+```
+
+**Evaluation Outputs**
+
+The script creates the specified output directory and saves:
+
+- `metrics.csv` — Accuracy, TPR, FPR, AUC, and confusion-matrix counts.
+- `predictions.csv` — Ground-truth labels, predicted labels, and continuous SVM decision scores.
+- `confusion_matrix.csv` — Confusion matrix for the external test set.
+
+The script validates the held-out source assignments and reports the results for the FLUX.1/Flickr2K benchmark.
+
+
+
 ## 3. Baseline Evaluation
 
 We compare FakeImageScan against six representative AI-generated image detection approaches.
