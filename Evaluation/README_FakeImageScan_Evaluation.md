@@ -1,210 +1,333 @@
-# FakeImageScan: Evaluation and Baseline Reproduction
 
-This directory contains the evaluation scripts and per-image score files used to assess **FakeImageScan** and six comparison methods in the study **“Beyond Visual Artifacts: Detecting AI-Generated Images via Model Affinity and Task Difficulty.”**
+# FakeImageScan — Evaluation and Reproducibility
 
-The purpose of this repository section is to make the reported evaluation protocol, per-fold predictions, and performance calculations transparent and reproducible. **Excel score files are evaluation outputs, not the original image datasets.** Original images and pretrained model weights may need to be obtained separately, subject to their respective licenses.
+This repository contains the evaluation datasets, extracted features, and baseline prediction scores for **FakeImageScan**, proposed in:
 
-> **Repository note:** The filenames and command-line arguments below are a suggested layout. Replace `evaluate.py`, `calculate_metrics.py`, and example options with the actual names and interfaces of the scripts you upload. Do not treat the example commands as tested until they are matched to your code.
+**Beyond Visual Artifacts: Detecting AI-Generated Images via Model Affinity and Task Difficulty**
 
-## 1. Evaluation directory structure
+The evaluation includes:
+
+1. Seven-fold Leave-One-Generator-and-Real-Source-Out (LOGRSO) evaluation.
+2. Comparison with six AI-generated image detection baselines.
+3. External zero-shot evaluation using FLUX.1 [dev] and Flickr2K.
+4. Robustness evaluation under common image perturbations and surrogate-transfer adversarial perturbations.
+
+The provided Excel workbooks contain image-level features and prediction scores used for evaluation. The corresponding Python evaluation scripts can be included alongside these files.
+
+## 1. Repository Structure
 
 ```text
 Evaluation/
-├── README.md
-├── requirements.txt                  # Dependencies for evaluation/metric aggregation
-├── datasets/
-│   └── README.md                     # Dataset access and construction instructions
-├── FakeImageScan/
-│   ├── evaluate.py                    # FakeImageScan evaluation script (example name)
-│   └── scores/
-│       ├── LOGRSO_scores.xlsx         # Per-image scores and labels, organized by fold
-│       └── FLUX_Flickr2K_scores.xlsx  # External benchmark scores and labels
+│
 ├── Baselines/
-│   ├── UFID/
-│   │   ├── evaluate.py
-│   │   └── scores/
-│   │       ├── LOGRSO_scores.xlsx
-│   │       └── FLUX_Flickr2K_scores.xlsx
-│   ├── ZED/
-│   │   ├── evaluate.py
-│   │   └── scores/
-│   │       ├── LOGRSO_scores.xlsx
-│   │       └── FLUX_Flickr2K_scores.xlsx
-│   ├── AEROBLADE/
-│   │   ├── evaluate.py
-│   │   └── scores/
-│   │       ├── LOGRSO_scores.xlsx
-│   │       └── FLUX_Flickr2K_scores.xlsx
-│   ├── AIDE/
-│   │   ├── evaluate.py
-│   │   └── scores/
-│   │       ├── LOGRSO_scores.xlsx
-│   │       └── FLUX_Flickr2K_scores.xlsx
-│   ├── LOTA/
-│   │   ├── evaluate.py
-│   │   └── scores/
-│   │       ├── LOGRSO_scores.xlsx
-│   │       └── FLUX_Flickr2K_scores.xlsx
-│   └── VIBAIGC/
-│       ├── evaluate.py
-│       └── scores/
-│           ├── LOGRSO_scores.xlsx
-│           └── FLUX_Flickr2K_scores.xlsx
-└── metrics/
-    ├── calculate_metrics.py          # Example: metrics from per-image score files
-    └── results/                      # Optional generated evaluation tables
+│   ├── AEROBLADE.xlsx
+│   ├── AIDE.xlsx
+│   ├── LOTA.xlsx
+│   ├── UFID.xlsx
+│   ├── VIBAIGC.xlsx
+│   └── ZED.xlsx
+│
+├── FakeimageScan/
+│   ├── Training_Pairs/
+│   │   ├── 01_StyleGAN2_+_FFHQ.xlsx
+│   │   ├── 02_SDXL_+_MS-COCO.xlsx
+│   │   ├── 03_DALL-E_+_LAION.xlsx
+│   │   ├── 04_BigGAN_+_ImageNet.xlsx
+│   │   ├── 05_Stable_Diffusion_+_RAISE.xlsx
+│   │   ├── 06_DiT_+_ImageNet.xlsx
+│   │   └── 07_DeepFloyd-IF_+_LSUN.xlsx
+│   │
+│   └── Testing_Pairs/
+│       └── [Same seven fold filenames]
+│
+├── Flickr_Flux_Baselines/
+│   ├── AEROBLADE.xlsx
+│   ├── AIDE.xlsx
+│   ├── LOTA.xlsx
+│   ├── UFID.xlsx
+│   ├── VIBAIGC.xlsx
+│   └── ZED.xlsx
+│
+├── Flickr_Flux_FakeimageScan/
+│   ├── Training_pairs/
+│   │   └── FLUX1_Flickr_training.xlsx
+│   └── Testing_pairs/
+│       └── FLUX1_Flickr_testing.xlsx
+│
+├── Perturbation/
+│   ├── Training_Pairs/
+│   │   └── [Seven LOGRSO training workbooks]
+│   │
+│   └── Testing_Pairs/
+│       ├── BLUR_SIGMA1_5/
+│       ├── FGSM_EPS2/
+│       ├── FGSM_EPS4/
+│       ├── JPEG_Q70/
+│       ├── NOISE_SIGMA10/
+│       └── RESIZE_0_5/
+│
+└── README.md
 ```
 
-## 2. Methods
+Each perturbation folder contains seven testing workbooks corresponding to the seven LOGRSO folds.
 
-| Method | Evaluation folder |
-|---|---|
-| FakeImageScan (proposed) | `FakeImageScan/` |
-| Universal Fake Image Detection (UFID) | `Baselines/UFID/` |
-| ZED | `Baselines/ZED/` |
-| AEROBLADE | `Baselines/AEROBLADE/` |
-| AIDE | `Baselines/AIDE/` |
-| LOTA | `Baselines/LOTA/` |
-| VIBAIGC | `Baselines/VIBAIGC/` |
+**Note:** Folder names and capitalization follow the released dataset structure.
 
-## 3. Primary evaluation: seven-fold LOGRSO
+## 2. Seven-Fold LOGRSO Evaluation
 
-The primary benchmark follows **Leave-One-Generator-and-Real-Source-Out (LOGRSO)** evaluation. In each fold, FakeImageScan is trained independently with the held-out synthetic generator and authentic-image source excluded from its training partition. The released pretrained baseline models are evaluated on the same held-out test images using their respective inference procedures, without retraining those released models.
+We evaluate FakeImageScan using a **Leave-One-Generator-and-Real-Source-Out (LOGRSO)** protocol.
 
-| Fold | Held-out generator | Held-out authentic source | Synthetic test images | Authentic test images |
+For each fold, the corresponding synthetic generator and authentic-image source are excluded from FakeImageScan training. The classifier is independently trained using the remaining training data and evaluated on the held-out test pair.
+
+The seven evaluation pairs are:
+
+| Fold | Held-Out Generator | Authentic Source | Synthetic Test | Authentic Test |
 |---|---|---|---:|---:|
 | 1 | StyleGAN2 | FFHQ | 500 | 500 |
 | 2 | SDXL | MS-COCO | 500 | 500 |
-| 3 | DALL·E | LAION | 500 | 500 |
+| 3 | DALL-E | LAION | 500 | 500 |
 | 4 | BigGAN | ImageNet | 250 | 250 |
 | 5 | Stable Diffusion | RAISE | 500 | 500 |
 | 6 | DiT | ImageNet | 250 | 250 |
 | 7 | DeepFloyd-IF | LSUN | 500 | 500 |
 | **Total** | | | **3,000** | **3,000** |
 
-The two ImageNet-associated folds use disjoint sets of authentic test images. Authentic ImageNet images are excluded from training in both folds; the *other* ImageNet-associated synthetic generator remains eligible for the training partition.
+The evaluation contains **6,000 held-out test observations** across seven folds.
 
-All methods receive the same test images standardized to **512 × 512 pixels**, with method-specific additional preprocessing as required. For each fold, Accuracy, true-positive rate (TPR), false-positive rate (FPR), and area under the ROC curve (AUC) are computed independently. The main results are reported as the **unweighted mean ± sample standard deviation across the seven folds**, not pooled image-level metrics. AUC is calculated from continuous scores and ground-truth labels.
+For the two ImageNet-associated folds, disjoint authentic ImageNet test subsets are used. All authentic ImageNet images are excluded from the corresponding training partitions. The other ImageNet-associated synthetic generator remains eligible for training.
 
-## 4. External zero-shot evaluation: FLUX.1/Flickr2K
+### 2.1 FakeImageScan Features
 
-The external evaluation contains **1,000 authentic Flickr2K photographs** and **1,000 FLUX.1 [dev] synthetic images**. The generated images use captions associated with the selected photographs, the `FlowMatchEulerDiscreteScheduler`, **50 inference steps**, **guidance scale 3.5**, and **1024 × 1024** generation resolution. The selected authentic images originally exceed 512 × 512 pixels; both classes are resized to **512 × 512** before feature extraction.
+The FakeImageScan Excel files contain four extracted image-level features:
 
-All methods are evaluated on the same 2,000 external images **without retraining, adaptation, or threshold recalibration**. The external benchmark is distinct from the primary seven-fold LOGRSO benchmark.
+| Feature | Excel Column | Description |
+|---|---|---|
+| Inpainting Accuracy | `SSIM` | Reconstruction consistency measured using SSIM |
+| Segmentation Confidence | `confidence` | Confidence response from the segmentation model |
+| Pixel Naturalness | `Naturalness` | Statistical predictability of image pixels |
+| Image Complexity | `complexity` | Composite image-complexity descriptor |
 
-## 5. Software setup
+Additional columns include:
 
-Use the Python version and software dependencies required by each uploaded implementation. Depending on the baseline, separate environments may be necessary.
+- `No.` — Row index.
+- `image_name` — Image identifier.
+- `class_label` — Ground-truth label (`AI` or `Real`).
 
-```bash
-# Example only: use your actual dependency file(s)
-python -m venv .venv
-source .venv/bin/activate        # Linux/macOS
-# .venv\Scripts\activate         # Windows
-pip install -r requirements.txt
+The four extracted features are used as input to the FakeImageScan classifier.
+
+### 2.2 FakeImageScan Classifier
+
+FakeImageScan employs a Support Vector Machine with a radial basis function (RBF) kernel.
+
+The final classifier configuration is:
+
+```python
+SVC(
+    kernel="rbf",
+    C=1.0,
+    gamma="scale"
+)
 ```
 
-Record the Python, PyTorch, model-library, and CUDA versions used for each implementation in its folder. Download any required pretrained weights according to that method's instructions.
+The classifier is trained independently for each LOGRSO fold.
 
-## 6. Running the evaluations
+Missing-value imputation and feature standardization are fitted using the corresponding training partition. The fitted preprocessing parameters are applied unchanged to the held-out test partition.
 
-**The following are command templates.** Replace script names, input paths, flags, and model-weight paths with the commands accepted by your uploaded scripts.
+Continuous classifier scores are used to compute ROC-AUC.
 
-### 6.1 FakeImageScan
+### 2.3 FakeImageScan Evaluation
 
-```bash
-python FakeImageScan/evaluate.py \
-  --dataset /path/to/logrso_dataset \
-  --output FakeImageScan/scores/LOGRSO_scores.xlsx
+Training workbooks are located in:
 
-python FakeImageScan/evaluate.py \
-  --dataset /path/to/flux_flickr2k_dataset \
-  --output FakeImageScan/scores/FLUX_Flickr2K_scores.xlsx
+```text
+FakeimageScan/Training_Pairs/
 ```
 
-### 6.2 Baseline 1: UFID
+Testing workbooks are located in:
 
-```bash
-python Baselines/UFID/evaluate.py \
-  --dataset /path/to/logrso_dataset \
-  --output Baselines/UFID/scores/LOGRSO_scores.xlsx
+```text
+FakeimageScan/Testing_Pairs/
 ```
 
-### 6.3 Baseline 2: ZED
+Each training workbook corresponds to the testing workbook with the same filename.
 
-```bash
-python Baselines/ZED/evaluate.py \
-  --dataset /path/to/logrso_dataset \
-  --output Baselines/ZED/scores/LOGRSO_scores.xlsx
+For example:
+
+```text
+Training:
+FakeimageScan/Training_Pairs/01_StyleGAN2_+_FFHQ.xlsx
+
+Testing:
+FakeimageScan/Testing_Pairs/01_StyleGAN2_+_FFHQ.xlsx
 ```
 
-### 6.4 Baseline 3: AEROBLADE
+The same procedure is repeated across all seven LOGRSO folds.
 
-```bash
-python Baselines/AEROBLADE/evaluate.py \
-  --dataset /path/to/logrso_dataset \
-  --output Baselines/AEROBLADE/scores/LOGRSO_scores.xlsx
+## 3. Baseline Evaluation
+
+We compare FakeImageScan against six representative AI-generated image detection approaches.
+
+The released baseline Excel files contain image-level prediction scores and ground-truth labels.
+
+### 3.1 Universal Fake Image Detection (UFID)
+
+**Dataset:**
+
+```text
+Baselines/UFID.xlsx
 ```
 
-### 6.5 Baseline 4: AIDE
+**Worksheet:** `Image Scores`
 
-```bash
-python Baselines/AIDE/evaluate.py \
-  --dataset /path/to/logrso_dataset \
-  --output Baselines/AIDE/scores/LOGRSO_scores.xlsx
+**Continuous score column:** `Fake Probability`
+
+UFID uses pretrained CLIP-based visual representations for detecting AI-generated images.
+
+### 3.2 ZED
+
+**Dataset:**
+
+```text
+Baselines/ZED.xlsx
 ```
 
-### 6.6 Baseline 5: LOTA
+**Worksheet:** `Delta01`
 
-```bash
-python Baselines/LOTA/evaluate.py \
-  --dataset /path/to/logrso_dataset \
-  --output Baselines/LOTA/scores/LOGRSO_scores.xlsx
+**Continuous score column:** `ZED_Score`
+
+ZED is a zero-shot detector based on image entropy and coding statistics.
+
+The binary decision threshold used in the evaluation is:
+
+```text
+tau = 0.045
 ```
 
-### 6.7 Baseline 6: VIBAIGC
+### 3.3 AEROBLADE
 
-```bash
-python Baselines/VIBAIGC/evaluate.py \
-  --dataset /path/to/logrso_dataset \
-  --output Baselines/VIBAIGC/scores/LOGRSO_scores.xlsx
+**Dataset:**
+
+```text
+Baselines/AEROBLADE.xlsx
 ```
 
-To evaluate any baseline on FLUX.1/Flickr2K, pass the external dataset path and save its output to the corresponding `FLUX_Flickr2K_scores.xlsx` file, **using the actual CLI of that baseline**.
+**Worksheet:** `Image Scores`
 
-## 7. Score-file format
+**Continuous score column:** `Reconstruction_Error`
 
-Each Excel workbook should store **image-level** outputs and preserve sufficient information to independently recalculate the reported metrics. A suggested sheet named `predictions` has these fields:
+AEROBLADE detects AI-generated images using reconstruction errors from pretrained autoencoders.
 
-| Column | Meaning |
-|---|---|
-| `fold_id` | LOGRSO fold identifier (1–7); use `external` for FLUX.1/Flickr2K |
-| `image_id` | Unique, non-sensitive test-image identifier |
-| `generator` | Image-generation source, or `real` |
-| `real_source` | Authentic-image source for the held-out pair |
-| `y_true` | Ground-truth class: 1 = synthetic, 0 = authentic |
-| `score` | Continuous detection score **oriented so higher = more synthetic** |
-| `y_pred` | Predicted binary class at the documented operating threshold |
+The reported reconstruction-score operating threshold is:
 
-If your existing workbooks use different column names or multiple worksheets, document their exact schema in the relevant method folder; do not silently relabel or rescale saved scores. Preserve the score direction and decision threshold for reproducibility. Image-level files should not contain private local file-system paths or credentials.
+```text
+tau = 0.0146
+```
 
-### Metric definitions
+### 3.4 AIDE
 
-For each test fold or external benchmark:
+**Dataset:**
 
-- **Accuracy:** `(TP + TN) / (TP + TN + FP + FN) × 100`
-- **TPR:** `TP / (TP + FN) × 100`
-- **FPR:** `FP / (FP + TN) × 100`
-- **AUC:** `roc_auc_score(y_true, score) × 100` (higher scores must indicate the synthetic class)
+```text
+Baselines/AIDE.xlsx
+```
 
-Aggregate the seven LOGRSO fold-level values using arithmetic mean and **sample standard deviation** (`ddof=1`). Never compute the primary Table I values by pooling all 6,000 test observations. The externally evaluated FLUX.1/Flickr2K benchmark is a single balanced 2,000-image evaluation, not a seven-fold mean.
+**Worksheet:** `Image Scores`
 
-## 8. Reference results
+**Continuous score column:** `AI_Score`
 
-### Table I: Seven-fold LOGRSO mean ± sample SD (%)
+AIDE combines discriminative representations for detecting AI-generated images.
 
-| Method | Accuracy | TPR | FPR | AUC |
-|---|---:|---:|---:|---:|
+### 3.5 LOTA
+
+**Dataset:**
+
+```text
+Baselines/LOTA.xlsx
+```
+
+**Worksheet:** `Image Scores`
+
+**Continuous score column:** `predict_prob_fake`
+
+LOTA uses low-bit-plane information for AI-generated image detection.
+
+### 3.6 VIBAIGC
+
+**Dataset:**
+
+```text
+Baselines/VIBAIGC.xlsx
+```
+
+**Worksheet:** `Image Scores`
+
+**Continuous score column:** `AI_Score`
+
+VIBAIGC employs variational information bottleneck representations for AI-generated content detection.
+
+### 3.7 Baseline Evaluation Protocol
+
+All six baseline approaches are evaluated on the same seven held-out LOGRSO test partitions used for FakeImageScan.
+
+For consistency:
+
+- All approaches receive the same test images resized to 512 × 512 pixels.
+- Each baseline retains its implementation-specific preprocessing.
+- Existing pretrained baseline models are evaluated without retraining.
+- Ground-truth labels and held-out partitions are identical across approaches.
+- Accuracy, TPR, FPR, and AUC are calculated independently for each fold.
+- The final comparison reports the unweighted mean and sample standard deviation across seven folds.
+
+Binary metrics use each method's documented operating threshold. AUC is computed from continuous detection scores with the correct score orientation.
+
+The provided baseline workbooks contain 6,000 image-level records per approach, including a `Fold` field.
+
+## 4. Evaluation Metrics
+
+We report four metrics:
+
+### Accuracy
+
+```text
+Accuracy = (TP + TN) / (TP + TN + FP + FN)
+```
+
+### True Positive Rate (TPR)
+
+```text
+TPR = TP / (TP + FN)
+```
+
+### False Positive Rate (FPR)
+
+```text
+FPR = FP / (FP + TN)
+```
+
+### Area Under the ROC Curve (AUC)
+
+AUC is computed using continuous prediction scores and ground-truth labels.
+
+For the seven-fold LOGRSO evaluation, each metric is computed independently for every held-out pair.
+
+The aggregate value is reported as:
+
+```text
+Unweighted Mean ± Sample Standard Deviation
+```
+
+Each LOGRSO fold receives equal weight, regardless of test-set size.
+
+The mean fold AUC should not be confused with AUC computed from pooled image-level predictions.
+
+## 5. Main Evaluation Results
+
+The following results are reported in the revised manuscript.
+
+**Table I: Comparison with State-of-the-Art Approaches**
+
+| Approach | Accuracy (%) | TPR (%) | FPR (%) | AUC (%) |
+|---|---|---|---|---|
 | UFID | 69.37 ± 7.69 | 68.46 ± 8.92 | 29.71 ± 6.47 | 73.75 ± 7.15 |
 | ZED | 71.56 ± 6.93 | 69.86 ± 8.12 | 26.74 ± 5.81 | 76.01 ± 6.48 |
 | AEROBLADE | 73.03 ± 6.25 | 70.11 ± 7.64 | 24.06 ± 5.13 | 78.21 ± 5.89 |
@@ -213,9 +336,67 @@ Aggregate the seven LOGRSO fold-level values using arithmetic mean and **sample 
 | VIBAIGC | 80.01 ± 5.13 | 79.37 ± 6.80 | 19.34 ± 4.25 | 85.15 ± 4.75 |
 | **FakeImageScan** | **89.43 ± 2.39** | **91.31 ± 4.19** | **12.46 ± 1.47** | **94.90 ± 2.04** |
 
-### Table III: External FLUX.1/Flickr2K results (%)
+## 6. External FLUX.1 / Flickr2K Evaluation
 
-| Method | Accuracy | TPR | FPR | AUC |
+We additionally evaluate FakeImageScan and the six baselines on an external benchmark consisting of:
+
+- 1,000 authentic photographs from Flickr2K.
+- 1,000 synthetic images generated using FLUX.1 [dev].
+
+The synthetic images are generated using:
+
+```text
+Generator: FLUX.1 [dev]
+Scheduler: FlowMatchEulerDiscreteScheduler
+Inference Steps: 50
+Guidance Scale: 3.5
+Generation Resolution: 1024 × 1024
+```
+
+Both authentic and synthetic images are resized to 512 × 512 pixels for the common evaluation preprocessing.
+
+No external test images are used for classifier training, adaptation, or threshold recalibration.
+
+### 6.1 FakeImageScan External Evaluation Files
+
+```text
+Flickr_Flux_FakeimageScan/
+├── Training_pairs/
+│   └── FLUX1_Flickr_training.xlsx
+└── Testing_pairs/
+    └── FLUX1_Flickr_testing.xlsx
+```
+
+The training workbook contains 6,000 records, and the external testing workbook contains 2,000 records.
+
+### 6.2 External Baseline Evaluation Files
+
+```text
+Flickr_Flux_Baselines/
+├── AEROBLADE.xlsx
+├── AIDE.xlsx
+├── LOTA.xlsx
+├── UFID.xlsx
+├── VIBAIGC.xlsx
+└── ZED.xlsx
+```
+
+Each baseline workbook contains 2,000 image-level prediction records.
+
+The continuous score columns are:
+
+| Baseline | Score Column |
+|---|---|
+| UFID | `UFID_Score` |
+| ZED | `ZED_Score` |
+| AEROBLADE | `AEROBLADE_Score` |
+| AIDE | `aide_score` |
+| LOTA | `Lota_score` |
+| VIBAIGC | `VIBAIGC_Score` |
+
+### 6.3 External Evaluation Results
+
+| Approach | Accuracy (%) | TPR (%) | FPR (%) | AUC (%) |
 |---|---:|---:|---:|---:|
 | UFID | 67.20 | 62.10 | 27.70 | 68.50 |
 | ZED | 71.95 | 70.10 | 26.20 | 76.73 |
@@ -225,26 +406,147 @@ Aggregate the seven LOGRSO fold-level values using arithmetic mean and **sample 
 | VIBAIGC | 79.05 | 78.60 | 20.50 | 85.11 |
 | **FakeImageScan** | **90.10** | **92.10** | **11.90** | **94.21** |
 
-The tables above reproduce the **reported manuscript values** and should be verified against the uploaded score files before declaring the repository a complete reproduction package.
+These values correspond to the external zero-shot evaluation reported in Table III of the manuscript.
 
-## 9. Reproducibility notes
+## 7. Robustness Evaluation
 
-1. Use the same held-out image identifiers and labels for all seven methods.
-2. Preserve the ImageNet source exclusions and disjoint ImageNet test subsets described above.
-3. Record each method's pretrained weight version, preprocessing, score orientation, and decision threshold.
-4. Fit FakeImageScan's learned classifier separately on each LOGRSO training partition; never train on its corresponding held-out test partition.
-5. Report AUC from continuous scores rather than binary decisions.
-6. Keep per-fold scores available so readers can reproduce means, standard deviations, and comparisons.
-7. If releasing only Excel prediction files rather than original image datasets, describe the original dataset acquisition and selection process separately.
+We evaluate FakeImageScan under four common image degradations and two surrogate-transfer FGSM perturbation settings.
+
+The perturbation experiments preserve the original training configuration and evaluate the detector on altered test images.
+
+### 7.1 Dataset Structure
+
+```text
+Perturbation/
+├── Training_Pairs/
+│   ├── 01_StyleGAN2_+_FFHQ.xlsx
+│   ├── 02_SDXL_+_MS-COCO.xlsx
+│   ├── 03_DALL-E_+_LAION.xlsx
+│   ├── 04_BigGAN_+_ImageNet.xlsx
+│   ├── 05_Stable_Diffusion_+_RAISE.xlsx
+│   ├── 06_DiT_+_ImageNet.xlsx
+│   └── 07_DeepFloyd-IF_+_LSUN.xlsx
+│
+└── Testing_Pairs/
+    ├── BLUR_SIGMA1_5/
+    ├── FGSM_EPS2/
+    ├── FGSM_EPS4/
+    ├── JPEG_Q70/
+    ├── NOISE_SIGMA10/
+    └── RESIZE_0_5/
+```
+
+Each testing condition contains seven fold-specific Excel workbooks.
+
+### 7.2 Perturbation Settings
+
+| Perturbation | Setting |
+|---|---|
+| JPEG Compression | Q = 70 |
+| Resizing | 0.5× |
+| Gaussian Blur | σ = 1.5 |
+| Gaussian Noise | σ = 10 |
+| Surrogate-Transfer FGSM | ε = 2/255 |
+| Surrogate-Transfer FGSM | ε = 4/255 |
+
+The FGSM perturbations are generated using an external differentiable ResNet-50 surrogate model and transferred to FakeImageScan.
+
+These experiments represent surrogate-transfer stress tests, not white-box attacks against the complete FakeImageScan pipeline.
+
+### 7.3 Robustness Evaluation Results
+
+| Perturbation | Accuracy (%) | TPR (%) | FPR (%) | AUC (%) |
+|---|---:|---:|---:|---:|
+| Clean | 89.43 | 91.31 | 12.46 | 94.90 |
+| JPEG (Q = 70) | 88.27 | 90.51 | 13.97 | 94.14 |
+| Resize (0.5×) | 87.34 | 90.31 | 15.63 | 93.46 |
+| Gaussian Blur (σ = 1.5) | 86.14 | 89.26 | 16.97 | 92.68 |
+| Gaussian Noise (σ = 10) | 84.51 | 88.34 | 19.31 | 91.42 |
+| FGSM (ε = 2/255) | 82.61 | 85.71 | 20.49 | 89.86 |
+| FGSM (ε = 4/255) | 80.00 | 85.17 | 25.17 | 88.45 |
+
+## 8. Python Evaluation Scripts
+
+The released archive contains Excel workbooks for evaluation.
+
+Python evaluation scripts should be added to reproduce the classifier predictions and reported metrics.
+
+A suggested organization is:
+
+```text
+Evaluation/
+├── scripts/
+│   ├── evaluate_fakeimagescan.py
+│   ├── evaluate_baselines.py
+│   ├── evaluate_flux_flickr.py
+│   └── evaluate_perturbations.py
+│
+├── requirements.txt
+└── README.md
+```
+
+Once these scripts are included, they should document the exact input arguments, preprocessing procedure, classifier configuration, baseline score interpretation, and output files.
+
+Example commands, subject to the actual implementation:
+
+### FakeImageScan
+
+```bash
+python scripts/evaluate_fakeimagescan.py \
+    --data-dir FakeimageScan
+```
+
+### Baselines
+
+```bash
+python scripts/evaluate_baselines.py \
+    --data-dir Baselines
+```
+
+### External FLUX.1 / Flickr2K
+
+```bash
+python scripts/evaluate_flux_flickr.py \
+    --data-dir .
+```
+
+### Robustness Evaluation
+
+```bash
+python scripts/evaluate_perturbations.py \
+    --data-dir Perturbation
+```
+
+**Note:** These commands illustrate the intended evaluation workflow. They require the corresponding Python implementations and command-line arguments to be added before execution.
+
+## 9. Reproducibility Notes
+
+The provided evaluation workbooks support inspection of the data and reproduction of downstream classifier and metric calculations.
+
+To reproduce the experiments consistently:
+
+1. Use the predefined LOGRSO training and testing pairs.
+2. Train FakeImageScan independently for each held-out fold.
+3. Apply preprocessing fitted from training data to the corresponding test data.
+4. Use the same ground-truth labels and held-out test partitions for all approaches.
+5. Preserve baseline-specific score definitions and fixed operating thresholds.
+6. Calculate AUC from continuous prediction scores.
+7. Report the unweighted mean and sample standard deviation across the seven LOGRSO folds.
+8. For perturbation evaluation, retain the pristine training configuration and evaluate on perturbed test data.
+9. Do not use the external FLUX.1/Flickr2K test samples for classifier fitting or threshold recalibration.
+
+The Excel files contain extracted features and prediction scores. Reproducing the complete image-level feature-extraction pipeline additionally requires the corresponding pretrained models, checkpoints, and original image inputs.
 
 ## 10. Citation
 
-If this repository supports your research, please cite the accompanying paper:
+If you use this evaluation dataset or the FakeImageScan framework, please cite:
 
-> *Beyond Visual Artifacts: Detecting AI-Generated Images via Model Affinity and Task Difficulty.*
+**Beyond Visual Artifacts: Detecting AI-Generated Images via Model Affinity and Task Difficulty**
 
-Add the final publication citation and BibTeX entry when available.
+Publication metadata and a BibTeX entry will be added when available.
 
-## 11. License and third-party acknowledgements
+## 11. License
 
-The repository's own license should be stated explicitly. Source images, third-party baseline implementations, and pretrained model weights remain subject to their respective original licenses and citation requirements. Do not upload third-party models or images without checking their redistribution terms.
+Please refer to the repository license and the original licenses of the datasets and baseline implementations.
+
+The respective authors retain ownership of their original methods, pretrained models, and datasets.
