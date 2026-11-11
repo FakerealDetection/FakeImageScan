@@ -393,7 +393,7 @@ The following results are reported in the revised manuscript.
 
 
 
-### 7.4 Perturbation Evaluation
+### 5 Perturbation Evaluation
 
 FakeImageScan is evaluated under six perturbation conditions across seven LOGRSO folds using the original pristine training features and corresponding perturbed testing features. The same RBF-SVM configuration is used without perturbation-specific retraining or threshold recalibration.
 
@@ -414,16 +414,5 @@ python FakeimageScan_Perturbation_eval.py \
 The script validates held-out generator/source assignments, test-set sizes, and train/test image overlap before calculating the evaluation metrics.
 
 
-## 10. Citation
-
-If you use this evaluation dataset or the FakeImageScan framework, please cite:
-
-**Beyond Visual Artifacts: Detecting AI-Generated Images via Model Affinity and Task Difficulty**
-
-Publication metadata and a BibTeX entry will be added when available.
-
-## 11. License
-
-Please refer to the repository license and the original licenses of the datasets and baseline implementations.
 
 The respective authors retain ownership of their original methods, pretrained models, and datasets.
