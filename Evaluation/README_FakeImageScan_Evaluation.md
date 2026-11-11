@@ -245,19 +245,39 @@ We compare FakeImageScan against six representative AI-generated image detection
 
 The released baseline Excel files contain image-level prediction scores and ground-truth labels.
 
-### 3.1 Universal Fake Image Detection (UFID)
 
-**Dataset:**
+### 3.3 AEROBLADE Evaluation
 
-```text
-Baselines/UFID.xlsx
+AEROBLADE is evaluated across seven predefined LOGRSO test pairs using the released image-level reconstruction scores.
+
+**Input Dataset**
+
+`Baselines/AEROBLADE.xlsx`
+
+**Evaluation Configuration**
+
+- Input worksheet: `Image Scores`
+- Score column: `Reconstruction_Error`
+- Decision threshold: `0.01466`
+- Prediction rule: Reconstruction error below the threshold indicates AI-generated content.
+- ROC-AUC is calculated using the negative reconstruction error so that higher detection scores indicate AI-generated images.
+
+**Run Evaluation**
+
+```bash
+python AEROBLADE_eval.py \
+  --input-file "Baselines/AEROBLADE.xlsx" \
+  --output-dir "Results/AEROBLADE"
 ```
 
-**Worksheet:** `Image Scores`
+**Outputs**
 
-**Continuous score column:** `Fake Probability`
+- `AEROBLADE_All_7_Folds_Predictions.xlsx` — Image-level prediction results in one worksheet.
+- `AEROBLADE_Per_Fold_Results.csv` — Accuracy, TPR, FPR, AUC, and confusion-matrix counts for each LOGRSO fold.
+- `AEROBLADE_Mean_SD.csv` — Unweighted mean and sample standard deviation across all seven folds.
 
-UFID uses pretrained CLIP-based visual representations for detecting AI-generated images.
+The script validates the expected generator–real-source assignments and class counts for every fold before computing the evaluation metrics.
+
 
 ### 3.2 ZED
 
