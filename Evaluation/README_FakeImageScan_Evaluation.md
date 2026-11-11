@@ -239,12 +239,18 @@ The script validates the held-out source assignments and reports the results for
 
 
 
+
 ## 3. Baseline Evaluation
 
-We compare FakeImageScan against six representative AI-generated image detection approaches.
+We compare FakeImageScan against six representative AI-generated image detection approaches: Universal Fake Image Detection (UFID), ZED, AEROBLADE, AIDE, LOTA, and VIBAIGC.
 
-The released baseline Excel files contain image-level prediction scores and ground-truth labels.
+The released baseline Excel files contain image-level prediction scores, ground-truth labels, and fold assignments for the seven-fold Leave-One-Generator-and-Real-Source-Out (LOGRSO) evaluation.
 
+All six baselines are evaluated on the same held-out test partitions. Each workbook contains 6,000 image-level records across seven LOGRSO folds, including 3,000 AI-generated and 3,000 authentic images.
+
+For each baseline, Accuracy, True Positive Rate (TPR), False Positive Rate (FPR), and Area Under the ROC Curve (AUC) are calculated independently for each fold. The final results are reported as the unweighted mean and sample standard deviation across all seven folds.
+
+The evaluation scripts use the released prediction scores without retraining the baseline models.
 
 ### 3.1 AEROBLADE Evaluation
 
@@ -258,6 +264,7 @@ AEROBLADE is evaluated across seven predefined LOGRSO test pairs using the relea
 
 - Input worksheet: `Image Scores`
 - Score column: `Reconstruction_Error`
+- Ground-truth column: `Ground_Truth`
 - Decision threshold: `0.01466`
 - Prediction rule: Reconstruction error below the threshold indicates AI-generated content.
 - ROC-AUC is calculated using the negative reconstruction error so that higher detection scores indicate AI-generated images.
@@ -277,8 +284,6 @@ python AEROBLADE_eval.py \
 - `AEROBLADE_Mean_SD.csv` — Unweighted mean and sample standard deviation across all seven folds.
 
 The script validates the expected generator–real-source assignments and class counts for every fold before computing the evaluation metrics.
-
-
 
 ### 3.2 AIDE Evaluation
 
@@ -313,84 +318,139 @@ python AIDE_eval.py \
 
 The script validates the fold assignments, expected sample counts, source datasets, and ground-truth labels before calculating the evaluation metrics.
 
-### 3.3 AEROBLADE
+### 3.3 UFID Evaluation
 
-**Dataset:**
+Universal Fake Image Detection (UFID) is evaluated across seven predefined LOGRSO test pairs using its released image-level fake probability scores.
 
-```text
-Baselines/AEROBLADE.xlsx
+**Input Dataset**
+
+`Baselines/UFID.xlsx`
+
+**Evaluation Configuration**
+
+- Input worksheet: `Image Scores`
+- Score column: `Fake Probability`
+- Ground-truth column: `True_Label_01`
+- Decision threshold: `0.50`
+- Prediction rule: Fake probability greater than or equal to 0.50 indicates an AI-generated image.
+- ROC-AUC is calculated directly using continuous `Fake Probability` scores.
+
+**Run Evaluation**
+
+```bash
+python UFID_eval.py \
+  --input-file "Baselines/UFID.xlsx" \
+  --output-dir "Results/UFID"
 ```
 
-**Worksheet:** `Image Scores`
+**Outputs**
 
-**Continuous score column:** `Reconstruction_Error`
+- `UFID_All_7_Folds_Predictions.xlsx` — Image-level prediction scores, actual labels, and predicted labels in one worksheet.
+- `UFID_Per_Fold_Results.csv` — Per-fold Accuracy, TPR, FPR, AUC, and confusion-matrix counts.
+- `UFID_Mean_SD.csv` — Unweighted mean and sample standard deviation across the seven folds.
 
-AEROBLADE detects AI-generated images using reconstruction errors from pretrained autoencoders.
+The script verifies dataset size, expected class distribution, generator–real-source assignments, and duplicate image identifiers before computing the evaluation metrics.
 
-The reported reconstruction-score operating threshold is:
+### 3.4 ZED Evaluation
 
-```text
-tau = 0.0146
+ZED is evaluated on the seven predefined LOGRSO test pairs using its image-level detection scores.
+
+**Input Dataset**
+
+`Baselines/ZED.xlsx`
+
+**Evaluation Configuration**
+
+- Input worksheet: `Delta01`
+- Score column: `ZED_Score`
+- Ground-truth column: `True Label`
+- Decision threshold: `0.045`
+- Detection score: Absolute value of `ZED_Score`.
+- Prediction rule: An absolute ZED score strictly greater than 0.045 indicates an AI-generated image.
+- ROC-AUC is calculated using the continuous absolute ZED scores.
+
+**Run Evaluation**
+
+```bash
+python ZED_eval.py \
+  --input-file "Baselines/ZED.xlsx" \
+  --output-dir "Results/ZED"
 ```
 
-### 3.4 AIDE
+**Outputs**
 
-**Dataset:**
+- `ZED_All_7_Folds_Predictions.xlsx` — Image-level detection scores, actual labels, and predicted labels in one worksheet.
+- `ZED_Per_Fold_Results.csv` — Per-fold Accuracy, TPR, FPR, AUC, and confusion-matrix counts.
+- `ZED_Mean_SD.csv` — Unweighted mean and sample standard deviation across the seven folds.
 
-```text
-Baselines/AIDE.xlsx
+The script verifies the expected fold sizes, image identifiers, and class distributions. Generator–real-source assignments are also validated when source metadata is available.
+
+### 3.5 LOTA Evaluation
+
+LOTA is evaluated across seven predefined LOGRSO test pairs using its released image-level prediction probabilities.
+
+**Input Dataset**
+
+`Baselines/LOTA.xlsx`
+
+**Evaluation Configuration**
+
+- Input worksheet: `Image Scores`
+- Score column: `predict_prob_fake`
+- Ground-truth labels: Binary labels, where 1 indicates AI-generated and 0 indicates authentic images.
+- Decision threshold: `0.50`
+- Prediction rule: Fake probability greater than or equal to 0.50 indicates an AI-generated image.
+- ROC-AUC is calculated directly using continuous `predict_prob_fake` scores.
+
+**Run Evaluation**
+
+```bash
+python LOTA_eval.py \
+  --input-file "Baselines/LOTA.xlsx" \
+  --output-dir "Results/LOTA"
 ```
 
-**Worksheet:** `Image Scores`
+**Outputs**
 
-**Continuous score column:** `AI_Score`
+- `LOTA_All_7_Folds_Predictions.xlsx` — Image-level prediction probabilities, actual labels, and predicted labels in one worksheet.
+- `LOTA_Per_Fold_Results.csv` — Per-fold Accuracy, TPR, FPR, AUC, and confusion-matrix counts.
+- `LOTA_Mean_SD.csv` — Unweighted mean and sample standard deviation across the seven folds.
 
-AIDE combines discriminative representations for detecting AI-generated images.
+The script evaluates the predefined fold assignments and computes the metrics using the same aggregation procedure as the other baseline approaches.
 
-### 3.5 LOTA
+### 3.6 VIBAIGC Evaluation
 
-**Dataset:**
+VIBAIGC is evaluated on seven predefined LOGRSO test pairs using its released image-level AI detection scores.
 
-```text
-Baselines/LOTA.xlsx
+**Input Dataset**
+
+`Baselines/VIBAIGC.xlsx`
+
+**Evaluation Configuration**
+
+- Input worksheet: `Image Scores`
+- Score column: `AI_Score`
+- Ground-truth column: `True_Label_01`
+- Decision threshold: `0.50`
+- Prediction rule: Scores greater than or equal to 0.50 indicate AI-generated images.
+- ROC-AUC is calculated using continuous `AI_Score` values.
+
+**Run Evaluation**
+
+```bash
+python VIBAIGC_eval.py \
+  --input-file "Baselines/VIBAIGC.xlsx" \
+  --output-dir "Results/VIBAIGC"
 ```
 
-**Worksheet:** `Image Scores`
+**Outputs**
 
-**Continuous score column:** `predict_prob_fake`
+- `VIBAIGC_All_7_Folds_Predictions.xlsx` — Image-level prediction scores, actual labels, and predicted labels in one worksheet.
+- `VIBAIGC_Per_Fold_Results.csv` — Per-fold Accuracy, TPR, FPR, AUC, and confusion-matrix counts.
+- `VIBAIGC_Mean_SD.csv` — Unweighted mean and sample standard deviation across the seven folds.
 
-LOTA uses low-bit-plane information for AI-generated image detection.
+The script calculates the evaluation metrics separately for each held-out pair and reports their unweighted mean and sample standard deviation.
 
-### 3.6 VIBAIGC
-
-**Dataset:**
-
-```text
-Baselines/VIBAIGC.xlsx
-```
-
-**Worksheet:** `Image Scores`
-
-**Continuous score column:** `AI_Score`
-
-VIBAIGC employs variational information bottleneck representations for AI-generated content detection.
-
-### 3.7 Baseline Evaluation Protocol
-
-All six baseline approaches are evaluated on the same seven held-out LOGRSO test partitions used for FakeImageScan.
-
-For consistency:
-
-- All approaches receive the same test images resized to 512 × 512 pixels.
-- Each baseline retains its implementation-specific preprocessing.
-- Existing pretrained baseline models are evaluated without retraining.
-- Ground-truth labels and held-out partitions are identical across approaches.
-- Accuracy, TPR, FPR, and AUC are calculated independently for each fold.
-- The final comparison reports the unweighted mean and sample standard deviation across seven folds.
-
-Binary metrics use each method's documented operating threshold. AUC is computed from continuous detection scores with the correct score orientation.
-
-The provided baseline workbooks contain 6,000 image-level records per approach, including a `Fold` field.
 
 ## 4. Evaluation Metrics
 
