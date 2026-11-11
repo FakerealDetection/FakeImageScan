@@ -392,134 +392,27 @@ The following results are reported in the revised manuscript.
 | **FakeImageScan** | **89.43 ± 2.39** | **91.31 ± 4.19** | **12.46 ± 1.47** | **94.90 ± 2.04** |
 
 
-## 5. Robustness Evaluation
 
-We evaluate FakeImageScan under four common image degradations and two surrogate-transfer FGSM perturbation settings.
+### 7.4 Perturbation Evaluation
 
-The perturbation experiments preserve the original training configuration and evaluate the detector on altered test images.
+FakeImageScan is evaluated under six perturbation conditions across seven LOGRSO folds using the original pristine training features and corresponding perturbed testing features. The same RBF-SVM configuration is used without perturbation-specific retraining or threshold recalibration.
 
-### 5.1 Dataset Structure
-
-```text
-Perturbation/
-├── Training_Pairs/
-│   ├── 01_StyleGAN2_+_FFHQ.xlsx
-│   ├── 02_SDXL_+_MS-COCO.xlsx
-│   ├── 03_DALL-E_+_LAION.xlsx
-│   ├── 04_BigGAN_+_ImageNet.xlsx
-│   ├── 05_Stable_Diffusion_+_RAISE.xlsx
-│   ├── 06_DiT_+_ImageNet.xlsx
-│   └── 07_DeepFloyd-IF_+_LSUN.xlsx
-│
-└── Testing_Pairs/
-    ├── BLUR_SIGMA1_5/
-    ├── FGSM_EPS2/
-    ├── FGSM_EPS4/
-    ├── JPEG_Q70/
-    ├── NOISE_SIGMA10/
-    └── RESIZE_0_5/
-```
-
-Each testing condition contains seven fold-specific Excel workbooks.
-
-### 7.2 Perturbation Settings
-
-| Perturbation | Setting |
-|---|---|
-| JPEG Compression | Q = 70 |
-| Resizing | 0.5× |
-| Gaussian Blur | σ = 1.5 |
-| Gaussian Noise | σ = 10 |
-| Surrogate-Transfer FGSM | ε = 2/255 |
-| Surrogate-Transfer FGSM | ε = 4/255 |
-
-The FGSM perturbations are generated using an external differentiable ResNet-50 surrogate model and transferred to FakeImageScan.
-
-These experiments represent surrogate-transfer stress tests, not white-box attacks against the complete FakeImageScan pipeline.
-
-### 7.3 Robustness Evaluation Results
-
-| Perturbation | Accuracy (%) | TPR (%) | FPR (%) | AUC (%) |
-|---|---:|---:|---:|---:|
-| Clean | 89.43 | 91.31 | 12.46 | 94.90 |
-| JPEG (Q = 70) | 88.27 | 90.51 | 13.97 | 94.14 |
-| Resize (0.5×) | 87.34 | 90.31 | 15.63 | 93.46 |
-| Gaussian Blur (σ = 1.5) | 86.14 | 89.26 | 16.97 | 92.68 |
-| Gaussian Noise (σ = 10) | 84.51 | 88.34 | 19.31 | 91.42 |
-| FGSM (ε = 2/255) | 82.61 | 85.71 | 20.49 | 89.86 |
-| FGSM (ε = 4/255) | 80.00 | 85.17 | 25.17 | 88.45 |
-
-## 8. Python Evaluation Scripts
-
-The released archive contains Excel workbooks for evaluation.
-
-Python evaluation scripts should be added to reproduce the classifier predictions and reported metrics.
-
-A suggested organization is:
-
-```text
-Evaluation/
-├── scripts/
-│   ├── evaluate_fakeimagescan.py
-│   ├── evaluate_baselines.py
-│   ├── evaluate_flux_flickr.py
-│   └── evaluate_perturbations.py
-│
-├── requirements.txt
-└── README.md
-```
-
-Once these scripts are included, they should document the exact input arguments, preprocessing procedure, classifier configuration, baseline score interpretation, and output files.
-
-Example commands, subject to the actual implementation:
-
-### FakeImageScan
+**Run Evaluation**
 
 ```bash
-python scripts/evaluate_fakeimagescan.py \
-    --data-dir FakeimageScan
+python FakeimageScan_Perturbation_eval.py \
+  --train-dir "Perturbation/Training_Pairs" \
+  --test-dir "Perturbation/Testing_Pairs" \
+  --output-dir "Results/Perturbation"
 ```
 
-### Baselines
+**Outputs**
 
-```bash
-python scripts/evaluate_baselines.py \
-    --data-dir Baselines
-```
+- `Perturbation_Per_Fold_Results.csv` — Per-fold Accuracy, TPR, FPR, AUC, and confusion-matrix counts for all six perturbation conditions.
+- `Perturbation_Mean_SD.csv` — Unweighted mean and sample standard deviation across seven LOGRSO folds for each perturbation condition.
 
-### External FLUX.1 / Flickr2K
+The script validates held-out generator/source assignments, test-set sizes, and train/test image overlap before calculating the evaluation metrics.
 
-```bash
-python scripts/evaluate_flux_flickr.py \
-    --data-dir .
-```
-
-### Robustness Evaluation
-
-```bash
-python scripts/evaluate_perturbations.py \
-    --data-dir Perturbation
-```
-
-**Note:** These commands illustrate the intended evaluation workflow. They require the corresponding Python implementations and command-line arguments to be added before execution.
-
-## 9. Reproducibility Notes
-
-The provided evaluation workbooks support inspection of the data and reproduction of downstream classifier and metric calculations.
-
-To reproduce the experiments consistently:
-
-1. Use the predefined LOGRSO training and testing pairs.
-2. Train FakeImageScan independently for each held-out fold.
-3. Apply preprocessing fitted from training data to the corresponding test data.
-4. Use the same ground-truth labels and held-out test partitions for all approaches.
-5. Preserve baseline-specific score definitions and fixed operating thresholds.
-6. Calculate AUC from continuous prediction scores.
-7. Report the unweighted mean and sample standard deviation across the seven LOGRSO folds.
-8. For perturbation evaluation, retain the pristine training configuration and evaluate on perturbed test data.
-9. Do not use the external FLUX.1/Flickr2K test samples for classifier fitting or threshold recalibration.
-
-The Excel files contain extracted features and prediction scores. Reproducing the complete image-level feature-extraction pipeline additionally requires the corresponding pretrained models, checkpoints, and original image inputs.
 
 ## 10. Citation
 
