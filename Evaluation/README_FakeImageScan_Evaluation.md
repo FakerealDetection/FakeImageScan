@@ -246,7 +246,7 @@ We compare FakeImageScan against six representative AI-generated image detection
 The released baseline Excel files contain image-level prediction scores and ground-truth labels.
 
 
-### 3.3 AEROBLADE Evaluation
+### 3.1 AEROBLADE Evaluation
 
 AEROBLADE is evaluated across seven predefined LOGRSO test pairs using the released image-level reconstruction scores.
 
@@ -279,25 +279,39 @@ python AEROBLADE_eval.py \
 The script validates the expected generator–real-source assignments and class counts for every fold before computing the evaluation metrics.
 
 
-### 3.2 ZED
 
-**Dataset:**
+### 3.2 AIDE Evaluation
 
-```text
-Baselines/ZED.xlsx
+AIDE is evaluated on seven predefined LOGRSO test pairs using its image-level prediction scores.
+
+**Input Dataset**
+
+`Baselines/AIDE.xlsx`
+
+**Evaluation Configuration**
+
+- Input worksheet: `Image Scores`
+- Score column: `AI_Score`
+- Ground-truth column: `True_Label_01`
+- Decision threshold: `0.50`
+- Prediction rule: Scores greater than or equal to 0.50 indicate AI-generated images.
+- ROC-AUC is calculated using continuous `AI_Score` values.
+
+**Run Evaluation**
+
+```bash
+python AIDE_eval.py \
+  --input-file "Baselines/AIDE.xlsx" \
+  --output-dir "Results/AIDE"
 ```
 
-**Worksheet:** `Delta01`
+**Outputs**
 
-**Continuous score column:** `ZED_Score`
+- `AIDE_All_7_Folds_Predictions.xlsx` — Image-level prediction scores and labels in a single worksheet.
+- `AIDE_Per_Fold_Results.csv` — Per-fold Accuracy, TPR, FPR, AUC, and confusion-matrix counts.
+- `AIDE_Mean_SD.csv` — Unweighted mean and sample standard deviation across the seven folds.
 
-ZED is a zero-shot detector based on image entropy and coding statistics.
-
-The binary decision threshold used in the evaluation is:
-
-```text
-tau = 0.045
-```
+The script validates the fold assignments, expected sample counts, source datasets, and ground-truth labels before calculating the evaluation metrics.
 
 ### 3.3 AEROBLADE
 
