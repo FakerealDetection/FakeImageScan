@@ -240,17 +240,13 @@ The script validates the held-out source assignments and reports the results for
 
 
 
+
 ## 3. Baseline Evaluation
 
-We compare FakeImageScan against six representative AI-generated image detection approaches: Universal Fake Image Detection (UFID), ZED, AEROBLADE, AIDE, LOTA, and VIBAIGC.
+FakeImageScan is compared with six baselines: UFID, ZED, AEROBLADE, AIDE, LOTA, and VIBAIGC, using identical test partitions across seven LOGRSO folds (3,000 AI-generated and 3,000 authentic images).
 
-The released baseline Excel files contain image-level prediction scores, ground-truth labels, and fold assignments for the seven-fold Leave-One-Generator-and-Real-Source-Out (LOGRSO) evaluation.
+The released Excel files contain image-level prediction scores, ground-truth labels, and fold assignments; evaluation scripts calculate Accuracy, TPR, FPR, and AUC without retraining, reporting unweighted mean ± sample standard deviation across the seven folds.
 
-All six baselines are evaluated on the same held-out test partitions. Each workbook contains 6,000 image-level records across seven LOGRSO folds, including 3,000 AI-generated and 3,000 authentic images.
-
-For each baseline, Accuracy, True Positive Rate (TPR), False Positive Rate (FPR), and Area Under the ROC Curve (AUC) are calculated independently for each fold. The final results are reported as the unweighted mean and sample standard deviation across all seven folds.
-
-The evaluation scripts use the released prediction scores without retraining the baseline models.
 
 ### 3.1 AEROBLADE Evaluation
 
