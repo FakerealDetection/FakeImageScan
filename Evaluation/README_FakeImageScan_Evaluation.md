@@ -256,18 +256,6 @@ The evaluation scripts use the released prediction scores without retraining the
 
 AEROBLADE is evaluated across seven predefined LOGRSO test pairs using the released image-level reconstruction scores.
 
-**Input Dataset**
-
-`Baselines/AEROBLADE.xlsx`
-
-**Evaluation Configuration**
-
-- Input worksheet: `Image Scores`
-- Score column: `Reconstruction_Error`
-- Ground-truth column: `Ground_Truth`
-- Decision threshold: `0.01466`
-- Prediction rule: Reconstruction error below the threshold indicates AI-generated content.
-- ROC-AUC is calculated using the negative reconstruction error so that higher detection scores indicate AI-generated images.
 
 **Run Evaluation**
 
@@ -289,19 +277,6 @@ The script validates the expected generator–real-source assignments and class 
 
 AIDE is evaluated on seven predefined LOGRSO test pairs using its image-level prediction scores.
 
-**Input Dataset**
-
-`Baselines/AIDE.xlsx`
-
-**Evaluation Configuration**
-
-- Input worksheet: `Image Scores`
-- Score column: `AI_Score`
-- Ground-truth column: `True_Label_01`
-- Decision threshold: `0.50`
-- Prediction rule: Scores greater than or equal to 0.50 indicate AI-generated images.
-- ROC-AUC is calculated using continuous `AI_Score` values.
-
 **Run Evaluation**
 
 ```bash
@@ -322,18 +297,6 @@ The script validates the fold assignments, expected sample counts, source datase
 
 Universal Fake Image Detection (UFID) is evaluated across seven predefined LOGRSO test pairs using its released image-level fake probability scores.
 
-**Input Dataset**
-
-`Baselines/UFID.xlsx`
-
-**Evaluation Configuration**
-
-- Input worksheet: `Image Scores`
-- Score column: `Fake Probability`
-- Ground-truth column: `True_Label_01`
-- Decision threshold: `0.50`
-- Prediction rule: Fake probability greater than or equal to 0.50 indicates an AI-generated image.
-- ROC-AUC is calculated directly using continuous `Fake Probability` scores.
 
 **Run Evaluation**
 
@@ -355,19 +318,6 @@ The script verifies dataset size, expected class distribution, generator–real-
 
 ZED is evaluated on the seven predefined LOGRSO test pairs using its image-level detection scores.
 
-**Input Dataset**
-
-`Baselines/ZED.xlsx`
-
-**Evaluation Configuration**
-
-- Input worksheet: `Delta01`
-- Score column: `ZED_Score`
-- Ground-truth column: `True Label`
-- Decision threshold: `0.045`
-- Detection score: Absolute value of `ZED_Score`.
-- Prediction rule: An absolute ZED score strictly greater than 0.045 indicates an AI-generated image.
-- ROC-AUC is calculated using the continuous absolute ZED scores.
 
 **Run Evaluation**
 
@@ -389,18 +339,6 @@ The script verifies the expected fold sizes, image identifiers, and class distri
 
 LOTA is evaluated across seven predefined LOGRSO test pairs using its released image-level prediction probabilities.
 
-**Input Dataset**
-
-`Baselines/LOTA.xlsx`
-
-**Evaluation Configuration**
-
-- Input worksheet: `Image Scores`
-- Score column: `predict_prob_fake`
-- Ground-truth labels: Binary labels, where 1 indicates AI-generated and 0 indicates authentic images.
-- Decision threshold: `0.50`
-- Prediction rule: Fake probability greater than or equal to 0.50 indicates an AI-generated image.
-- ROC-AUC is calculated directly using continuous `predict_prob_fake` scores.
 
 **Run Evaluation**
 
@@ -421,19 +359,6 @@ The script evaluates the predefined fold assignments and computes the metrics us
 ### 3.6 VIBAIGC Evaluation
 
 VIBAIGC is evaluated on seven predefined LOGRSO test pairs using its released image-level AI detection scores.
-
-**Input Dataset**
-
-`Baselines/VIBAIGC.xlsx`
-
-**Evaluation Configuration**
-
-- Input worksheet: `Image Scores`
-- Score column: `AI_Score`
-- Ground-truth column: `True_Label_01`
-- Decision threshold: `0.50`
-- Prediction rule: Scores greater than or equal to 0.50 indicate AI-generated images.
-- ROC-AUC is calculated using continuous `AI_Score` values.
 
 **Run Evaluation**
 
