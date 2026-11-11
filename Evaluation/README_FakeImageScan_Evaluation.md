@@ -135,7 +135,10 @@ Missing-value imputation and feature standardization are fitted using the corres
 
 Continuous classifier scores are used to compute ROC-AUC.
 
+
 ### 2.3 FakeImageScan Evaluation
+
+FakeImageScan is evaluated using the seven-fold Leave-One-Generator-and-Real-Source-Out (LOGRSO) protocol.
 
 Training workbooks are located in:
 
@@ -161,7 +164,37 @@ Testing:
 FakeimageScan/Testing_Pairs/01_StyleGAN2_+_FFHQ.xlsx
 ```
 
-The same procedure is repeated across all seven LOGRSO folds.
+The evaluation script automatically identifies the corresponding training and testing workbooks for all seven LOGRSO folds. An independent RBF-SVM classifier is trained for each fold and evaluated on its held-out test pair.
+
+**Install Dependencies**
+
+```bash
+pip install numpy pandas scikit-learn openpyxl
+```
+
+**Run Evaluation**
+
+From the `Evaluation/` directory, execute:
+
+```bash
+python FakeimageScan_eval.py \
+  --train-dir "FakeimageScan/Training_Pairs" \
+  --test-dir "FakeimageScan/Testing_Pairs" \
+  --output-dir "Results/FakeimageScan"
+```
+
+**Evaluation Outputs**
+
+The script automatically creates the specified output directory and saves:
+
+- `metrics.csv` — Accuracy, TPR, FPR, AUC, and confusion-matrix counts for each fold.
+- `predictions.csv` — Ground-truth labels, predicted labels, and continuous SVM decision scores.
+- `confusion_matrix.csv` — Confusion matrix for each fold.
+- `LOGRSO_All_7_Folds.csv` — Combined results across all seven LOGRSO folds.
+- `LOGRSO_Mean_SD.csv` — Unweighted mean and sample standard deviation of Accuracy, TPR, FPR, and AUC across the seven folds.
+
+All evaluation metrics are calculated independently for each held-out pair. The aggregate results are reported as the unweighted mean ± sample standard deviation across the seven folds, consistent with Table I and Table II of the manuscript.
+
 
 ## 3. Baseline Evaluation
 
