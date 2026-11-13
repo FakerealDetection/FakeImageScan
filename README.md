@@ -93,9 +93,9 @@ Compute segmentation confidence by measuring the average per-pixel probability f
 
 ```bash
 python Confidence.py 
-  --input_dir "D:\TPAMI_Data\Images" 
-  --output_csv "D:\TPAMI_Data\confidence.csv" 
-  --checkpoint "D:\TPAMI_Data\checkpoints\pspnet_trained.pth" 
+  --input_dir /path/to/img_org \ 
+  --output_csv /path/to/confidence.csv \
+  --checkpoint /path/to/pspnet_trained.pth \
   --device cuda
 ```
 
