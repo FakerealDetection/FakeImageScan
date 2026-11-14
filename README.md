@@ -92,11 +92,12 @@ AI-generated images tend to be reconstructed with **unusually high accuracy** du
 Compute segmentation confidence by measuring the average per-pixel probability from a semantic segmentation model:
 
 ```bash
-python Confidence.py 
-  --input_dir /path/to/img_org \ 
-  --output_csv /path/to/confidence.csv \
-  --checkpoint /path/to/pspnet_trained.pth \
-  --device cuda
+python path/to/Confidence.py 
+  --input_dir path/to/images
+  --output_csv path/to/confidence.csv
+  --config path/to/pspnet_r50-d8_4xb4-20k_voc12aug-512x512.py
+  --checkpoint path/to/pspnet_r50-d8_512x512_20k_voc12aug_20200617_101958-ed5dfbd9.pth
+  --device auto
 ```
 
 
