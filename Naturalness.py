@@ -1,334 +1,280 @@
-import torch
-import torch.nn.functional as F
-from torchvision import transforms
-from PIL import Image
-import numpy as np
-import os
+from __future__ import annotations
 import argparse
 import csv
+import hashlib
 import math
-import time
+from pathlib import Path
+from typing import List, Tuple
+
+import numpy as np
+import torch
+from PIL import Image
 
 
-# ============================================================
-# SReC probabilistic model: outputs Gaussian params (mu, log_sigma)
-# ============================================================
-class SReCModel(torch.nn.Module):
-    """
-    Predictive distribution model for pixel values:
-      output = [mu_R, mu_G, mu_B, log_sigma_R, log_sigma_G, log_sigma_B]
-    where the likelihood of the observed pixel is computed under N(mu, sigma^2).
-    """
-    def __init__(self, model_path: str, device: torch.device):
-        super().__init__()
-        self.device = device
-        print(f"Loading model weights from {model_path}")
+def load_srec(path: Path, device: torch.device, args):
+    try:
+        from src import configs, network
+    except ImportError as exc:
+        raise RuntimeError(
+            "Run inside official caoscott/SReC root so 'src.network' is importable"
+        ) from exc
 
-        self.model = self.create_model().to(device)
-        checkpoint = torch.load(model_path, map_location="cpu")
+    configs.n_feats = args.n_feats
+    configs.resblocks = args.resblocks
+    configs.scale = args.scale
+    configs.K = args.K
+    configs.log_likelihood = False   # Do not calculate/store full-image NLL
+    configs.collect_probs = True     # Capture actual per-pixel mixture params
 
-        # Expect checkpoint['nets'] like your original script
-        pretrained_dict = checkpoint.get("nets", checkpoint)
-        model_dict = self.model.state_dict()
+    if not path.is_file():
+        raise FileNotFoundError(f"Missing pretrained SReC checkpoint: {path}")
+    # Use only user-trusted checkpoints; weights_only avoids general pickle loading.
+    checkpoint = torch.load(str(path), map_location="cpu", weights_only=True)
+    if not isinstance(checkpoint, dict) or "nets" not in checkpoint:
+        raise ValueError("Expected official SReC checkpoint containing 'nets'")
 
-        # Load matching keys only
-        filtered = {k: v for k, v in pretrained_dict.items() if k in model_dict and v.shape == model_dict[k].shape}
-        model_dict.update(filtered)
-        self.model.load_state_dict(model_dict, strict=False)
-
-        print(f"Model loaded on device: {device}")
-        print(f"Loaded keys: {len(filtered)}/{len(model_dict)} (shape-matched)")
-
-    def create_model(self):
-        # Simple backbone + fixed pooling, output 6 dims (mu(3) + log_sigma(3))
-        return torch.nn.Sequential(
-            torch.nn.Conv2d(3, 64, kernel_size=3, padding=1),
-            torch.nn.ReLU(inplace=True),
-            torch.nn.Conv2d(64, 128, kernel_size=3, padding=1),
-            torch.nn.ReLU(inplace=True),
-            torch.nn.AdaptiveAvgPool2d((8, 8)),
-            torch.nn.Flatten(),
-            torch.nn.Linear(128 * 8 * 8, 256),
-            torch.nn.ReLU(inplace=True),
-            torch.nn.Linear(256, 6)
-        )
-
-    def forward(self, x):
-        return self.model(x)
+    model = network.Compressor()
+    model.nets.load_state_dict(checkpoint["nets"], strict=True)
+    model = model.to(device).eval()
+    model.requires_grad_(False)
+    print(f"Loaded official frozen SReC model from {path}")
+    return model
 
 
-# ============================================================
-# Gaussian log-prob of observed pixel given (mu, sigma)
-# ============================================================
-def gaussian_log_prob(x: torch.Tensor, mu: torch.Tensor, log_sigma: torch.Tensor) -> torch.Tensor:
-    """
-    x, mu, log_sigma: shape [N, 3]
-    Returns log p(x | mu, sigma) per sample: shape [N]
-    """
-    # Stabilize sigma
-    log_sigma = torch.clamp(log_sigma, min=-7.0, max=7.0)
-    sigma = torch.exp(log_sigma)
-
-    # log N(x; mu, sigma^2) per channel, sum over channels
-    # logp = -0.5*((x-mu)/sigma)^2 - log(sigma) - 0.5*log(2*pi)
-    const = 0.5 * math.log(2.0 * math.pi)
-    z = (x - mu) / (sigma + 1e-8)
-    logp_ch = -0.5 * (z * z) - log_sigma - const
-    return logp_ch.sum(dim=1)  # sum over RGB -> [N]
+def read_image(path: Path, size: int) -> np.ndarray:
+    with Image.open(path) as im:
+        im = im.convert("RGB").resize((size, size), Image.Resampling.BICUBIC)
+        out = np.asarray(im, dtype=np.uint8).copy()
+    return out
 
 
-@torch.no_grad()
-def predict_dist_params(model, inp: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    """
-    inp: [N,3,H,W]
-    Returns:
-      mu: [N,3]
-      log_sigma: [N,3]
-    """
-    out = model(inp)  # [N,6]
-    mu = out[:, 0:3]
-    log_sigma = out[:, 3:6]
-
-    # Optional: keep mu in a reasonable range (since inputs are normalized)
-    # This doesn't change probability definition; it prevents crazy mu.
-    mu = torch.tanh(mu)  # [-1,1] in normalized space
-
-    return mu, log_sigma
-
-
-# ============================================================
-# Context builders (global + local)
-# ============================================================
-def load_and_preprocess(image_path: str, device: torch.device) -> torch.Tensor:
-    """
-    Returns normalized image tensor: [1,3,512,512]
-    """
-    image = Image.open(image_path).convert("RGB")
-    tfm = transforms.Compose([
-        transforms.Resize((512, 512)),
-        transforms.ToTensor(),
-        transforms.Normalize(mean=[0.485, 0.456, 0.406],
-                             std=[0.229, 0.224, 0.225])
-    ])
-    return tfm(image).unsqueeze(0).to(device)
-
-
-def central_region_coords(h=512, w=512, frac=0.10, stride=2):
-    """
-    Generates pixel coordinates in the central frac region.
-    stride=2 for speed (matches your earlier optimization idea).
-    """
-    total = h * w
-    target = int(total * frac)
-    side = int(math.sqrt(target))
-    cx, cy = h // 2, w // 2
-    half = side // 2
-
-    x0 = max(1, cx - half)
-    x1 = min(h - 1, cx + half)
-    y0 = max(1, cy - half)
-    y1 = min(w - 1, cy + half)
-
-    coords = []
-    for x in range(x0, x1, stride):
-        for y in range(y0, y1, stride):
-            coords.append((x, y))
-            if len(coords) >= target:
-                return coords
+def selected_coordinates(size: int, frac: float, max_locations: int = 0) -> List[Tuple[int,int]]:
+    """Even/even coordinates within central square; exclude 1-pixel border."""
+    side = max(3, min(size, int(round(size * math.sqrt(frac)))))
+    start = (size - side) // 2
+    stop = start + side
+    first = max(2, start + (start % 2))
+    last_exclusive = min(size-1, stop)
+    coords = [(r, c) for r in range(first, last_exclusive, 2)
+                     for c in range(first, last_exclusive, 2)]
+    if max_locations > 0 and len(coords) > max_locations:
+        idx = np.linspace(0, len(coords)-1, max_locations, dtype=int)
+        coords = [coords[int(i)] for i in idx]
+    if not coords:
+        raise ValueError("No evaluated coordinates; increase image_size or center_fraction")
     return coords
 
 
-def build_local_patch(img: torch.Tensor, x: int, y: int) -> torch.Tensor:
-    """
-    img: [1,3,512,512] normalized
-    Extract 3x3 neighborhood around (x,y), pad if needed.
-    Output: [1,3,3,3]
-    """
-    # img indices: [B,C,H,W], x->H, y->W
-    x0, x1 = max(0, x - 1), min(img.shape[2], x + 2)
-    y0, y1 = max(0, y - 1), min(img.shape[3], y + 2)
-    patch = img[:, :, x0:x1, y0:y1]
-    # pad to 3x3
-    pad_h = 3 - patch.shape[2]
-    pad_w = 3 - patch.shape[3]
-    if pad_h > 0 or pad_w > 0:
-        patch = F.pad(patch, (0, pad_w, 0, pad_h))
-    return patch
-
-
-def extract_true_pixel(img: torch.Tensor, x: int, y: int) -> torch.Tensor:
-    """
-    Returns true pixel value (normalized) at (x,y): shape [1,3]
-    """
-    return img[:, :, x, y].clone()  # [1,3]
-
-
-# ============================================================
-# Pixel naturalness = λ p_global + (1-λ) p_local 
-# ============================================================
-@torch.no_grad()
-def compute_image_naturalness(model, image_path: str, lambda_factor=0.5, fast_mode=False) -> float:
-    """
-    Returns image-level naturalness score:
-      average over central pixels of p(Pi) where
-      p(Pi) = λ p_global(Pi) + (1-λ) p_local(Pi)
-    """
-    start = time.time()
-    device = next(model.parameters()).device
-
-    img = load_and_preprocess(image_path, device)  # [1,3,512,512]
-
-    # Coordinates in central 10%
-    coords = central_region_coords(frac=0.10, stride=2)
-
-    # Build global input once (fast) or per-pixel (slower)
-    # Global context = broad receptive field
-    global_inp = F.interpolate(img, size=(64, 64), mode="bilinear", align_corners=False)  # [1,3,64,64]
-
-    probs = []
-
-    if fast_mode:
-        # FAST approximation:
-        # - global: one distribution for whole image
-        # - local: one distribution for whole central region
-        mu_g, logsig_g = predict_dist_params(model, global_inp)
-
-        # central region as "local area context"
-        # (still consistent with restricted neighborhood idea at region level)
-        # For strict 3x3 local, use non-fast mode below.
-        # Here we keep fast option for speed.
-        # extract central region roughly then resize
-        h, w = 512, 512
-        side = int(math.sqrt(int(h*w*0.10)))
-        cx, cy = 256, 256
-        half = side // 2
-        x0, x1 = max(1, cx-half), min(511, cx+half)
-        y0, y1 = max(1, cy-half), min(511, cy+half)
-        central = img[:, :, x0:x1, y0:y1]
-        local_inp = F.interpolate(central, size=(32, 32), mode="bilinear", align_corners=False)
-        mu_l, logsig_l = predict_dist_params(model, local_inp)
-
-        # Compute per-pixel likelihood using the SAME (mu,sigma) for all pixels (fast)
-        # This is approximate but still probability-based.
-        for (x, y) in coords:
-            x_true = extract_true_pixel(img, x, y)  # [1,3]
-            logp_g = gaussian_log_prob(x_true, mu_g, logsig_g)  # [1]
-            logp_l = gaussian_log_prob(x_true, mu_l, logsig_l)  # [1]
-
-            # Convert log-prob to prob (can be tiny), clamp for numerical stability
-            p_g = torch.exp(torch.clamp(logp_g, min=-50.0, max=10.0))
-            p_l = torch.exp(torch.clamp(logp_l, min=-50.0, max=10.0))
-
-            p = lambda_factor * p_g + (1.0 - lambda_factor) * p_l
-            probs.append(float(p.item()))
-
-    else:
-        # STRICT mode (matches your text more closely):
-        # local = 3x3 neighborhood, global = full-image receptive field (downsampled)
-        for (x, y) in coords:
-            x_true = extract_true_pixel(img, x, y)  # [1,3]
-
-            # Global context prediction
-            mu_g, logsig_g = predict_dist_params(model, global_inp)  # [1,3] each
-            logp_g = gaussian_log_prob(x_true, mu_g, logsig_g)
-            p_g = torch.exp(torch.clamp(logp_g, min=-50.0, max=10.0))
-
-            # Local context prediction (3x3 patch around pixel)
-            patch = build_local_patch(img, x, y)  # [1,3,3,3]
-            patch_inp = F.interpolate(patch, size=(8, 8), mode="bilinear", align_corners=False)
-            mu_l, logsig_l = predict_dist_params(model, patch_inp)
-            logp_l = gaussian_log_prob(x_true, mu_l, logsig_l)
-            p_l = torch.exp(torch.clamp(logp_l, min=-50.0, max=10.0))
-
-            # Eq. (1)
-            p = lambda_factor * p_g + (1.0 - lambda_factor) * p_l
-            probs.append(float(p.item()))
-
-    avg_prob = float(np.mean(probs)) if len(probs) else 0.0
-    print(f"[{os.path.basename(image_path)}] naturalness={avg_prob:.6f} | pixels={len(probs)} | time={time.time()-start:.2f}s")
-    return avg_prob
-
-
-def minmax_normalize(arr: np.ndarray) -> np.ndarray:
-    arr = arr.astype(np.float64)
-    if arr.size == 0:
-        return arr
-    mn, mx = np.min(arr), np.max(arr)
-    if mx - mn < 1e-12:
-        return np.full_like(arr, 0.5, dtype=np.float64)
-    return (arr - mn) / (mx - mn)
-
-
-# ============================================================
-# Main
-# ============================================================
-def main(args):
-    print("=" * 60)
-    print("Pixel Naturalness (Eq. 1) using SReC global+local likelihood")
-    print("=" * 60)
-
-    if args.gpu_id is not None:
-        device = torch.device(f"cuda:{args.gpu_id}")
-    else:
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
-    print(f"Using device: {device}")
-    if torch.cuda.is_available():
-        print(f"GPU: {torch.cuda.get_device_name(device)}")
-
-    # Load model
-    model = SReCModel(args.load, device)
-    model.eval()
-
-    # Read image paths
-    with open(args.file, "r") as f:
-        image_paths = [line.strip() for line in f if line.strip()]
-
-    print(f"Found {len(image_paths)} images")
-
-    # Compute image-level naturalness
-    scores = []
-    for i, pth in enumerate(image_paths, 1):
-        if not os.path.exists(pth):
-            print(f"Missing: {pth}")
-            scores.append(0.0)
-            continue
-        print(f"\n--- {i}/{len(image_paths)} ---")
-        s = compute_image_naturalness(
-            model,
-            pth,
-            lambda_factor=args.lmbda,
-            fast_mode=args.fast_mode
+def require_finest_first_mixture(bits):
+    """Return true SReC mixture distribution for the first 2x2 pixel (0,0)."""
+    found = [lm_params for (_targets, lm_params, _other) in bits.probs
+             if lm_params is not None
+             and lm_params.name.endswith("/0_0")
+             and lm_params.pixel_index == 0]
+    if len(found) != 1:
+        raise RuntimeError(
+            f"Expected exactly one finest-scale SReC /0_0 mixture; found {len(found)}. "
+            "Check SReC version and collect_probs settings."
         )
-        scores.append(s)
+    return found[0]
 
-    scores = np.array(scores, dtype=np.float64)
-    scores_norm = minmax_normalize(scores)
 
-    # Save CSV
-    out_dir = os.path.dirname(args.output_csv)
-    if out_dir:
-        os.makedirs(out_dir, exist_ok=True)
+def probability_of_rgb(model, rgb: torch.Tensor, mixture_logits: torch.Tensor) -> torch.Tensor:
+    """RGB joint pmf, [B], from true SReC discretized logistic mixture.
 
-    with open(args.output_csv, "w", newline="") as f:
+    rgb:          [B,3,1,1] in 0..255
+    mixture_logits:[B,4*3*K,1,1] (official SReC rgb-scale mixture)
+    """
+    if mixture_logits.ndim != 4 or rgb.ndim != 4 or rgb.shape[1] != 3:
+        raise ValueError("Expected [B, channels, 1, 1] logits and RGB tensors")
+    nll_channels = model.loss_fn(rgb, mixture_logits)  # [B,3,1,1]
+    if nll_channels.shape != rgb.shape:
+        raise RuntimeError(f"Unexpected likelihood output {nll_channels.shape}")
+    # Sum RGB negative log-probabilities, not RGB mean.
+    p = torch.exp(-nll_channels.sum(dim=1).flatten())
+    if not torch.isfinite(p).all():
+        raise ValueError("Nonfinite SReC pixel likelihood")
+    if torch.any(p < -1e-6) or torch.any(p > 1.000001):
+        raise ValueError("SReC pixel probability mass outside [0,1]")
+    return p.clamp_(0.0, 1.0)
+
+
+@torch.inference_mode()
+def global_pixel_probabilities(model, img: np.ndarray,
+                               coords: List[Tuple[int,int]], device: torch.device) -> np.ndarray:
+    """Evaluate global pmfs at evenly aligned finest-scale pixel sites."""
+    x = torch.from_numpy(img.copy()).permute(2,0,1).unsqueeze(0).float().to(device)
+    bits = model(x)
+    distribution = require_finest_first_mixture(bits)
+
+    rows = torch.tensor([r // 2 for r, _ in coords], dtype=torch.long, device=device)
+    cols = torch.tensor([c // 2 for _, c in coords], dtype=torch.long, device=device)
+    # [1,D,M] -> [M,D,1,1]; sample only evaluated pixels (not full loss map).
+    logits = distribution.probs[0, :, rows, cols].transpose(0,1).unsqueeze(-1).unsqueeze(-1)
+    targets = x[0, :, rows * 2, cols * 2].transpose(0,1).unsqueeze(-1).unsqueeze(-1)
+    pmf = probability_of_rgb(model, targets, logits)
+    return pmf.detach().cpu().numpy().astype(np.float64)
+
+
+def make_masked_local_batch(img: np.ndarray, coords: List[Tuple[int,int]],
+                            patch_size: int, fill: float) -> torch.Tensor:
+    """Fixed 3x3 observed neighborhood, center hidden; all else neutral.
+
+    A 16x16 patch is used only to meet SReC's multi-scale divisibility and
+    provide room for the center location. It does NOT make the observed
+    neighborhood wider than 3x3.
+    """
+    center = patch_size // 2
+    batch = torch.full((len(coords),3,patch_size,patch_size), fill,
+                       dtype=torch.float32)
+    for i, (row, col) in enumerate(coords):
+        neighbors = img[row-1:row+2, col-1:col+2, :].copy()
+        if neighbors.shape != (3,3,3):
+            raise ValueError(f"Invalid local neighborhood at ({row},{col})")
+        neighbors[1,1,:] = np.uint8(round(fill))  # prevent target-label leakage
+        batch[i,:,center-1:center+2,center-1:center+2] = (
+            torch.from_numpy(neighbors).permute(2,0,1).float()
+        )
+    return batch
+
+
+@torch.inference_mode()
+def local_pixel_probabilities_experimental(model, img: np.ndarray,
+                                           coords: List[Tuple[int,int]],
+                                           device: torch.device, args) -> np.ndarray:
+    """SReC masked-context proxy, NOT genuine p(x|3x3) under SReC."""
+    patch_size = args.local_patch_size
+    center = patch_size // 2
+    result = np.empty(len(coords), dtype=np.float64)
+    for start in range(0,len(coords),args.local_batch_size):
+        subset = coords[start:start+args.local_batch_size]
+        patch = make_masked_local_batch(img, subset, patch_size, args.mask_fill).to(device)
+        bits = model(patch)
+        distribution = require_finest_first_mixture(bits)
+        # target (center, center) corresponds to first 2x2 site since center even
+        logits = distribution.probs[:, :, center//2:center//2+1,
+                                           center//2:center//2+1]
+        pixels = torch.from_numpy(np.array([img[r,c,:] for r,c in subset], dtype=np.uint8))
+        pixels = pixels.to(device=device, dtype=torch.float32).unsqueeze(-1).unsqueeze(-1)
+        pmf = probability_of_rgb(model, pixels, logits)
+        result[start:start+len(subset)] = pmf.detach().cpu().numpy()
+    return result
+
+
+def naturalness_value(pg: np.ndarray, pl: np.ndarray, lam: float) -> float:
+    if len(pg) == 0 or len(pg) != len(pl):
+        raise ValueError("Must have equal-length, nonempty global and local scores")
+    if not np.isfinite(pg).all() or not np.isfinite(pl).all():
+        raise ValueError("Probabilities must be finite")
+    if not np.all((pg >= 0) & (pg <= 1)) or not np.all((pl >= 0) & (pl <= 1)):
+        raise ValueError("Probabilities must be in [0,1]")
+    val = float(np.mean(lam * pg + (1 - lam) * pl))
+    assert 0 <= val <= 1
+    return val
+
+
+IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"})
+
+
+def discover_images(root: Path, recursive: bool = True) -> List[Path]:
+    """Return stable, deduplicated original-image paths from a directory."""
+    root = root.expanduser().resolve(strict=True)
+    if not root.is_dir():
+        raise NotADirectoryError(f"--input_dir is not a directory: {root}")
+    iterator = root.rglob("*") if recursive else root.glob("*")
+    paths = [p for p in iterator if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS]
+    paths.sort(key=lambda p: p.relative_to(root).as_posix())
+    if not paths:
+        suffixes = ", ".join(sorted(IMAGE_EXTENSIONS))
+        raise ValueError(f"No supported images in {root}. Supported extensions: {suffixes}")
+    return paths
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--input_dir", type=Path, required=True,
+                   help="Directory containing original images (searches subfolders by default)")
+    p.add_argument("--load", required=True, help="Matching official SReC .pth checkpoint")
+    p.add_argument("--output_csv", required=True)
+    p.add_argument("--gpu_id", type=int, default=None,
+                   help="GPU number, e.g. 0 (omit to use CUDA automatically if available)")
+    p.add_argument("--non_recursive", action="store_true",
+                   help="Read only files directly in --input_dir")
+    p.add_argument("--lmbda", type=float, default=0.5)
+    p.add_argument("--image_size", type=int, default=512)
+    p.add_argument("--center_fraction", type=float, default=0.10)
+    p.add_argument("--local_patch_size", type=int, default=16)
+    p.add_argument("--local_batch_size", type=int, default=16)
+    p.add_argument("--mask_fill", type=float, default=127.0)
+    p.add_argument("--max_locations", type=int, default=0,
+                   help="0 means all aligned central coordinates; positive limits the number")
+    p.add_argument("--scale", type=int, default=3)
+    p.add_argument("--resblocks", type=int, default=3)
+    p.add_argument("--n_feats", type=int, default=64)
+    p.add_argument("--K", type=int, default=10)
+    args = p.parse_args()
+
+    if not 0.0 <= args.lmbda <= 1.0:
+        p.error("--lmbda must be in [0,1]")
+    if not 0.0 < args.center_fraction <= 1.0:
+        p.error("--center_fraction must be in (0,1]")
+    if args.image_size < 8 or args.image_size % (2 ** args.scale):
+        p.error("--image_size must be >=8 and divisible by 2**scale")
+    if args.local_patch_size < (2**args.scale) or args.local_patch_size % (2**args.scale):
+        p.error("--local_patch_size must be >= 2**scale and divisible by it")
+    if args.local_patch_size % 2 or (args.local_patch_size//2) % 2:
+        p.error("--local_patch_size must be a multiple of four for first-pixel alignment")
+    if args.local_batch_size <= 0 or args.max_locations < 0:
+        p.error("Batch size must be positive; max_locations cannot be negative")
+    if not 0 <= args.mask_fill <= 255 or args.mask_fill != round(args.mask_fill):
+        p.error("--mask_fill must be an integer in [0,255]")
+    if args.gpu_id is not None and not torch.cuda.is_available():
+        p.error("--gpu_id requires CUDA")
+    device = (torch.device(f"cuda:{args.gpu_id}") if args.gpu_id is not None
+              else torch.device("cuda" if torch.cuda.is_available() else "cpu"))
+
+    input_root = args.input_dir.expanduser().resolve(strict=True)
+    paths = discover_images(input_root, recursive=not args.non_recursive)
+
+    coords = selected_coordinates(args.image_size, args.center_fraction, args.max_locations)
+    print(f"Found {len(paths)} images in {input_root} (recursive={not args.non_recursive})")
+    print(f"Evaluating {len(coords)} aligned central sites per image on device={device}.")
+    print(f"Settings: lambda={args.lmbda}, size={args.image_size}, "
+          f"center_fraction={args.center_fraction}, batch={args.local_batch_size}")
+    print("NOTICE: local probability is an experimental masked-context proxy, ")
+    print("NOT a validated SReC p(pixel|3x3) conditional.")
+    model = load_srec(Path(args.load), device, args)
+
+    output = Path(args.output_csv).expanduser().resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    checkpoint_sha256 = hashlib.sha256(Path(args.load).read_bytes()).hexdigest()
+    with output.open("w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
-        writer.writerow(["Image Path", "Naturalness_raw", "Naturalness_norm_0_1"])
-        for pth, raw, norm in zip(image_paths, scores, scores_norm):
-            writer.writerow([pth, float(raw), float(norm)])
-
-    print(f"\nSaved: {args.output_csv}")
-    print("Done.")
+        writer.writerow([
+            "Image Path", "Relative_Path", "Image_Name",
+            "Naturalness_raw", "Naturalness_norm_0_1",
+            "P_global_mean", "P_local_mean", "N_locations", "Lambda",
+            "Image_Size", "Center_Fraction", "Local_method",
+            "Image_SHA256", "Checkpoint_SHA256",
+        ])
+        for i,path in enumerate(paths, 1):
+            img = read_image(path, args.image_size)
+            global_pmfs = global_pixel_probabilities(model, img, coords, device)
+            local_pmfs = local_pixel_probabilities_experimental(model, img, coords, device, args)
+            n = naturalness_value(global_pmfs, local_pmfs, args.lmbda)
+            checksum = hashlib.sha256(path.read_bytes()).hexdigest()
+            writer.writerow([
+                str(path), path.relative_to(input_root).as_posix(), path.name,
+                n, n, float(global_pmfs.mean()), float(local_pmfs.mean()),
+                len(coords), args.lmbda, args.image_size, args.center_fraction,
+                "masked_3x3_experimental", checksum, checkpoint_sha256,
+            ])
+            f.flush()
+            print(f"[{i}/{len(paths)}] {path.name}: N={n:.8f} "
+                  f"(global={global_pmfs.mean():.7g}, local={local_pmfs.mean():.7g})")
+    print(f"Saved {output}")
+    print("Do not claim strict paper-method reproduction without validating local conditioning.")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Pixel Naturalness via SReC likelihood (global+local, Eq. 1).")
-    parser.add_argument("--file", type=str, required=True, help="Text file containing image paths (one per line)")
-    parser.add_argument("--load", type=str, required=True, help="Path to SReC pretrained checkpoint")
-    parser.add_argument("--output_csv", type=str, required=True, help="Output CSV path")
-    parser.add_argument("--fast_mode", action="store_true", help="Faster approximate mode")
-    parser.add_argument("--gpu_id", type=int, help="GPU id (e.g., 0)")
-    parser.add_argument("--lmbda", type=float, default=0.5, help="Lambda weight for global vs local (default 0.5)")
-    args = parser.parse_args()
-
-    main(args)
-
+    main()
