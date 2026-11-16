@@ -178,9 +178,9 @@ From the `Evaluation/` directory, execute:
 
 ```bash
 python FakeimageScan_eval.py \
-  --train-dir "FakeimageScan/Training_Pairs" \
-  --test-dir "FakeimageScan/Testing_Pairs" \
-  --output-dir "Results/FakeimageScan"
+  --train-dir "path/to/Training_Pairs" \
+  --test-dir "path/to/Testing_Pairs" \
+  --output-dir "path/to/Results/FakeimageScan"
 ```
 
 **Evaluation Outputs**
@@ -222,9 +222,9 @@ From the `Evaluation/` directory:
 
 ```bash
 python FakeimageScan_Zeroshot_eval.py \
-  --train-file "Flickr_Flux_FakeimageScan/Training_pairs/FLUX1_Flickr_training.xlsx" \
-  --test-file "Flickr_Flux_FakeimageScan/Testing_pairs/FLUX1_Flickr_testing.xlsx" \
-  --output-dir "Results/FakeimageScan_FLUX_Flickr"
+  --train-dir "path/to/Training_Pairs" \
+  --test-dir "path/to/Testing_Pairs" \
+  --output-dir path/to/Results/FakeimageScan_FLUX_Flickr"
 ```
 
 **Evaluation Outputs**
