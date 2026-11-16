@@ -1,473 +1,282 @@
-#Aeroblade
-
-
 import argparse
-import pandas as pd
-import numpy as np
+import re
 from pathlib import Path
 
-from sklearn.metrics import (
-    accuracy_score,
-    confusion_matrix,
-    roc_auc_score
-)
+import numpy as np
+import pandas as pd
+from sklearn.metrics import confusion_matrix, roc_auc_score
 
 
 # ============================================================
-# 1. CONFIGURATION
+# CONFIGURATION
 # ============================================================
 
-def parse_args():
-    parser = argparse.ArgumentParser(
-        description="Evaluate AEROBLADE across seven predefined LOGRSO folds."
-    )
-    parser.add_argument(
-        "--input-file", type=Path, required=True,
-        help="Path to the AEROBLADE Excel workbook."
-    )
-    parser.add_argument(
-        "--output-dir", type=Path, required=True,
-        help="Directory for predictions and evaluation metrics."
-    )
-    return parser.parse_args()
-
-
-args = parse_args()
-FILE_PATH = args.input_file.expanduser().resolve()
-OUTPUT_DIR = args.output_dir.expanduser().resolve()
-
-SHEET_NAME = "Image Scores"
-
-# Original AEROBLADE threshold
 THRESHOLD = 0.01466
+EXPECTED_TOTAL = 6000
+SHEET_NAME = "Sheet1"
 
-# Fold: (AI source, Real source, expected images per class)
-DATASET_PAIRS = {
+FOLDS = {
     1: ("StyleGAN2", "FFHQ", 500),
     2: ("SDXL", "MS-COCO", 500),
     3: ("DALL-E", "LAION", 500),
     4: ("BigGAN", "ImageNet", 250),
-    5: ("Stable Diffusion", "RAISE", 500),
+    5: ("Stable_Diffusion", "RAISE", 500),
     6: ("DiT", "ImageNet", 250),
     7: ("DeepFloyd-IF", "LSUN", 500)
 }
 
 
 # ============================================================
-# 2. LOAD DATASET
+# COMMAND-LINE ARGUMENTS
 # ============================================================
 
-if not FILE_PATH.exists():
-    raise FileNotFoundError(
-        f"Input file not found: {FILE_PATH}"
-    )
+parser = argparse.ArgumentParser(description="AEROBLADE Evaluation")
+parser.add_argument("--input-file", type=Path, required=True)
+parser.add_argument("--output-dir", type=Path, required=True)
+args = parser.parse_args()
 
-df = pd.read_excel(
-    FILE_PATH,
-    sheet_name=SHEET_NAME
-)
+INPUT_FILE = args.input_file
+OUTPUT_DIR = args.output_dir
 
+
+# ============================================================
+# LOAD AND VALIDATE DATA
+# ============================================================
+
+if not INPUT_FILE.is_file():
+    raise FileNotFoundError(INPUT_FILE)
+
+df = pd.read_excel(INPUT_FILE, sheet_name=SHEET_NAME)
 df.columns = df.columns.astype(str).str.strip()
 
-source_col = "Source Dataset"
-label_col = "Ground_Truth"
-score_col = "Reconstruction_Error"
-fold_col = "Fold"
-image_col = "Image_ID"
-
-required_columns = [
-    image_col,
-    source_col,
-    label_col,
-    score_col,
-    fold_col
+required = [
+    "Image_ID",
+    "Fold",
+    "Dataset Pair",
+    "Source Dataset",
+    "True_Label",
+    "AEROBLADE_Score"
 ]
 
-missing = [
-    col for col in required_columns
-    if col not in df.columns
-]
+missing = [c for c in required if c not in df.columns]
 
 if missing:
-    raise ValueError(
-        f"Missing required columns: {missing}"
-    )
+    raise ValueError(f"Missing columns: {missing}")
 
-if df[required_columns].isna().any().any():
-    raise ValueError(
-        "Missing values found in required columns."
-    )
+if df[required].isna().any().any():
+    raise ValueError("Missing values in dataset.")
 
-df[source_col] = (
-    df[source_col].astype(str).str.strip()
+df["Fold"] = pd.to_numeric(df["Fold"], errors="raise")
+df["AEROBLADE_Score"] = pd.to_numeric(
+    df["AEROBLADE_Score"], errors="raise"
 )
 
-df[label_col] = (
-    df[label_col].astype(str).str.strip()
+if not np.isfinite(df["Fold"]).all():
+    raise ValueError("Invalid fold values.")
+
+if not np.isfinite(df["AEROBLADE_Score"]).all():
+    raise ValueError("Invalid AEROBLADE scores.")
+
+if not (df["Fold"] % 1 == 0).all():
+    raise ValueError("Fold numbers must be integers.")
+
+df["Fold"] = df["Fold"].astype(int)
+
+df["True_Label"] = (
+    df["True_Label"].astype(str).str.strip().str.upper()
 )
 
-df[score_col] = pd.to_numeric(
-    df[score_col],
-    errors="raise"
+df["Source Dataset"] = (
+    df["Source Dataset"].astype(str).str.strip()
 )
 
-df[fold_col] = pd.to_numeric(
-    df[fold_col],
-    errors="raise"
-)
+if not df["True_Label"].isin(["AI", "REAL"]).all():
+    raise ValueError("Labels must be AI or Real.")
 
-if not np.isfinite(df[score_col]).all():
+if not df["Fold"].isin(FOLDS).all():
+    raise ValueError("Invalid fold numbers.")
+
+if len(df) != EXPECTED_TOTAL:
     raise ValueError(
-        "Non-finite reconstruction scores found."
+        f"Expected {EXPECTED_TOTAL} samples; found {len(df)}."
     )
 
-if not df[fold_col].isin(DATASET_PAIRS.keys()).all():
-    raise ValueError(
-        "Invalid fold identifiers found."
-    )
-
-df[fold_col] = df[fold_col].astype(int)
-
-valid_labels = {"AI-generated", "Real"}
-
-if not set(df[label_col].unique()).issubset(valid_labels):
-    raise ValueError(
-        f"Unexpected ground-truth labels: "
-        f"{df[label_col].unique().tolist()}"
-    )
+if df.duplicated(["Fold", "Image_ID"]).any():
+    raise ValueError("Duplicate Fold and Image_ID combinations.")
 
 
 # ============================================================
-# 3. GENERATE ACTUAL AND PREDICTED LABELS
+# VERIFY SOURCE ASSIGNMENTS
 # ============================================================
 
-# AI-generated = 1
-# Real = 0
+def normalize_name(value):
+    return re.sub(r"[^a-z0-9]", "", str(value).lower())
+
+
+for fold, (ai_source, real_source, expected_n) in FOLDS.items():
+
+    group = df[df["Fold"] == fold]
+
+    ai = group[group["True_Label"] == "AI"]
+    real = group[group["True_Label"] == "REAL"]
+
+    if len(ai) != expected_n or len(real) != expected_n:
+        raise ValueError(f"Incorrect class counts in Fold {fold}.")
+
+    if not ai["Source Dataset"].map(normalize_name).eq(
+        normalize_name(ai_source)
+    ).all():
+        raise ValueError(f"Incorrect AI source in Fold {fold}.")
+
+    if not real["Source Dataset"].map(normalize_name).eq(
+        normalize_name(real_source)
+    ).all():
+        raise ValueError(f"Incorrect Real source in Fold {fold}.")
+
+    print(f"Fold {fold}: {ai_source} + {real_source} - PASSED")
+
+
+# ============================================================
+# GENERATE PREDICTIONS
+# ============================================================
 
 df["Actual_Label"] = (
-    df[label_col] == "AI-generated"
+    df["True_Label"] == "AI"
 ).astype(int)
 
-# AEROBLADE:
 # Lower reconstruction error indicates AI-generated.
-
 df["Predicted_Label"] = (
-    df[score_col] < THRESHOLD
+    df["AEROBLADE_Score"] < THRESHOLD
 ).astype(int)
 
-# Higher detection score indicates AI-generated.
-# Used only for ROC-AUC calculation.
-
-df["detection_score"] = -df[score_col]
-
-# Standardize class labels for combined output.
+# Higher detection score indicates AI for ROC-AUC.
+df["Detection_Score"] = -df["AEROBLADE_Score"]
 
 df["class_label"] = np.where(
-    df["Actual_Label"] == 1,
-    "AI",
-    "Real"
+    df["Actual_Label"] == 1, "AI", "Real"
 )
 
 
 # ============================================================
-# 4. EVALUATION FUNCTION
+# SEVEN-FOLD EVALUATION
 # ============================================================
 
-def evaluate(data):
+results = []
 
-    y_true = data["Actual_Label"].to_numpy()
-    y_pred = data["Predicted_Label"].to_numpy()
-    scores = data["detection_score"].to_numpy()
+for fold, (ai_source, real_source, expected_n) in FOLDS.items():
 
-    if len(np.unique(y_true)) != 2:
-        raise ValueError(
-            "Evaluation requires both AI and Real images."
-        )
+    group = df[df["Fold"] == fold]
+
+    y_true = group["Actual_Label"]
+    y_pred = group["Predicted_Label"]
+    scores = group["Detection_Score"]
 
     tn, fp, fn, tp = confusion_matrix(
-        y_true,
-        y_pred,
-        labels=[0, 1]
+        y_true, y_pred, labels=[0, 1]
     ).ravel()
 
-    accuracy = accuracy_score(
-        y_true,
-        y_pred
-    ) * 100
-
-    tpr = tp / (tp + fn) * 100
-    fpr = fp / (fp + tn) * 100
-
-    auc = roc_auc_score(
-        y_true,
-        scores
-    ) * 100
-
-    return {
-        "Total": int(len(data)),
+    results.append({
+        "Fold": fold,
+        "Dataset Pair": f"{ai_source} + {real_source}",
+        "Total": len(group),
         "AI": int((y_true == 1).sum()),
         "Real": int((y_true == 0).sum()),
         "TP": int(tp),
         "TN": int(tn),
         "FP": int(fp),
         "FN": int(fn),
-        "Accuracy (%)": float(accuracy),
-        "TPR (%)": float(tpr),
-        "FPR (%)": float(fpr),
-        "AUC (%)": float(auc)
-    }
-
-
-# ============================================================
-# 5. DATASET VALIDATION
-# ============================================================
-
-expected_total = sum(
-    2 * config[2]
-    for config in DATASET_PAIRS.values()
-)
-
-if len(df) != expected_total:
-    raise ValueError(
-        f"Expected {expected_total} images, "
-        f"but found {len(df)}."
-    )
-
-duplicate_count = df.duplicated(
-    subset=["Fold", "Image_ID"]
-).sum()
-
-if duplicate_count:
-    raise ValueError(
-        f"Found {duplicate_count} duplicate "
-        f"(Fold, Image_ID) combinations."
-    )
-
-print("\n" + "=" * 80)
-print("AEROBLADE - DATASET VALIDATION")
-print("=" * 80)
-
-print(f"Total images       : {len(df)}")
-print(f"Total folds        : {df[fold_col].nunique()}")
-print(f"LPIPS2 threshold   : {THRESHOLD}")
-print(f"Duplicate fold IDs : {duplicate_count}")
-
-
-# ============================================================
-# 6. EVALUATE EACH FOLD
-# ============================================================
-
-results = []
-
-for fold_number, (
-    ai_source,
-    real_source,
-    expected_n
-) in DATASET_PAIRS.items():
-
-    pair_data = df[
-        df[fold_col] == fold_number
-    ].copy()
-
-    ai_data = pair_data[
-        pair_data["Actual_Label"] == 1
-    ]
-
-    real_data = pair_data[
-        pair_data["Actual_Label"] == 0
-    ]
-
-    if len(ai_data) != expected_n:
-        raise ValueError(
-            f"Fold {fold_number}: "
-            f"Expected {expected_n} AI images, "
-            f"found {len(ai_data)}."
-        )
-
-    if len(real_data) != expected_n:
-        raise ValueError(
-            f"Fold {fold_number}: "
-            f"Expected {expected_n} real images, "
-            f"found {len(real_data)}."
-        )
-
-    if not (
-        ai_data[source_col] == ai_source
-    ).all():
-        raise ValueError(
-            f"Fold {fold_number}: "
-            f"Incorrect AI dataset source. "
-            f"Expected {ai_source}."
-        )
-
-    if not (
-        real_data[source_col] == real_source
-    ).all():
-        raise ValueError(
-            f"Fold {fold_number}: "
-            f"Incorrect real dataset source. "
-            f"Expected {real_source}."
-        )
-
-    metrics = evaluate(pair_data)
-
-    results.append({
-        "Fold": fold_number,
-        "Dataset Pair": f"{ai_source} + {real_source}",
-        **metrics
+        "Accuracy (%)": (tp + tn) / len(group) * 100,
+        "TPR (%)": tp / (tp + fn) * 100,
+        "FPR (%)": fp / (fp + tn) * 100,
+        "AUC (%)": roc_auc_score(y_true, scores) * 100
     })
-
-
-# ============================================================
-# 7. FINAL SEVEN-FOLD RESULTS
-# ============================================================
 
 fold_results = pd.DataFrame(results)
 
-if fold_results["Total"].sum() != len(df):
-    raise ValueError(
-        "Fold totals do not match dataset size."
-    )
 
-print("\n" + "=" * 140)
-print("AEROBLADE - FINAL SEVEN-FOLD RESULTS")
-print("=" * 140)
+# ============================================================
+# MEAN AND STANDARD DEVIATION
+# ============================================================
 
-display_columns = [
-    "Fold",
-    "Dataset Pair",
-    "AI",
-    "Real",
-    "Total",
-    "TP",
-    "TN",
-    "FP",
-    "FN",
+metrics = [
     "Accuracy (%)",
     "TPR (%)",
     "FPR (%)",
     "AUC (%)"
 ]
 
-print(
-    fold_results[display_columns].to_string(
-        index=False,
-        formatters={
-            "Accuracy (%)": "{:.2f}".format,
-            "TPR (%)": "{:.2f}".format,
-            "FPR (%)": "{:.2f}".format,
-            "AUC (%)": "{:.2f}".format
-        }
-    )
-)
+means = fold_results[metrics].mean()
+stds = fold_results[metrics].std(ddof=1)
 
-
-# ============================================================
-# 8. SEVEN-FOLD MEAN +/- STANDARD DEVIATION
-# ============================================================
-
-metric_columns = [
-    "Accuracy (%)",
-    "TPR (%)",
-    "FPR (%)",
-    "AUC (%)"
-]
-
-means = fold_results[metric_columns].mean()
-stds = fold_results[metric_columns].std(ddof=1)
-
-summary_rows = []
-
-print("\n" + "=" * 80)
-print("SEVEN-FOLD MEAN +/- STANDARD DEVIATION")
-print("=" * 80)
-
-for metric in metric_columns:
-
-    mean_value = float(means[metric])
-    sd_value = float(stds[metric])
-
-    print(
-        f"{metric:15s}: "
-        f"{mean_value:.2f} +/- {sd_value:.2f}%"
-    )
-
-    summary_rows.append({
-        "Metric": metric,
-        "Mean": mean_value,
-        "SD": sd_value,
-        "Mean +/- SD": (
-            f"{mean_value:.2f} +/- {sd_value:.2f}"
-        )
-    })
-
-summary_df = pd.DataFrame(summary_rows)
-
-
-# ============================================================
-# 9. COMBINE ALL IMAGE PREDICTIONS
-# ============================================================
-
-# Keep the original row order from the input workbook.
-# Every image is included exactly once.
-
-combined_predictions = pd.DataFrame({
-    "No.": np.arange(1, len(df) + 1),
-    "image_name": df[image_col].to_numpy(),
-    "Score": df[score_col].to_numpy(),
-    "class_label": df["class_label"].to_numpy(),
-    "Actual_Label": df["Actual_Label"].to_numpy(),
-    "Predicted_Label": df["Predicted_Label"].to_numpy()
+summary = pd.DataFrame({
+    "Metric": metrics,
+    "Mean": [means[m] for m in metrics],
+    "SD": [stds[m] for m in metrics],
+    "Mean +/- SD": [
+        f"{means[m]:.2f} +/- {stds[m]:.2f}"
+        for m in metrics
+    ]
 })
 
-# Verify combined predictions against fold results.
 
-if len(combined_predictions) != fold_results["Total"].sum():
-    raise ValueError(
-        "Combined prediction count does not match "
-        "the seven-fold evaluation count."
-    )
+# ============================================================
+# IMAGE-LEVEL PREDICTIONS
+# ============================================================
 
-print("\n" + "=" * 80)
-print("COMBINED AEROBLADE PREDICTIONS")
-print("=" * 80)
-
-print(f"Total rows : {len(combined_predictions)}")
-print(
-    f"AI images  : "
-    f"{(combined_predictions['Actual_Label'] == 1).sum()}"
-)
-print(
-    f"Real images: "
-    f"{(combined_predictions['Actual_Label'] == 0).sum()}"
-)
+predictions = pd.DataFrame({
+    "Image_ID": df["Image_ID"],
+    "Fold": df["Fold"],
+    "Score": df["AEROBLADE_Score"],
+    "class_label": df["class_label"],
+    "Actual_Label": df["Actual_Label"],
+    "Predicted_Label": df["Predicted_Label"]
+})
 
 
 # ============================================================
-# 10. SAVE EVALUATION OUTPUTS (NO EXCEL FORMATTING)
+# SAVE RESULTS
 # ============================================================
 
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-# One worksheet containing all image-level predictions.
-output_path = OUTPUT_DIR / "AEROBLADE_All_7_Folds_Predictions.xlsx"
-combined_predictions.to_excel(
-    output_path, sheet_name="All_Folds_Predictions", index=False
-)
+output_file = OUTPUT_DIR / "AEROBLADE_Results.xlsx"
 
-# Separate CSV files make the per-fold and aggregate results easy
-# to inspect, version-control, and reproduce without extra Excel sheets.
-fold_results.to_csv(OUTPUT_DIR / "AEROBLADE_Per_Fold_Results.csv", index=False)
-summary_df.to_csv(OUTPUT_DIR / "AEROBLADE_Mean_SD.csv", index=False)
+with pd.ExcelWriter(output_file, engine="openpyxl") as writer:
 
-print("\n" + "=" * 80)
-print("AEROBLADE EVALUATION COMPLETED")
-print("=" * 80)
-print("Input Excel:", FILE_PATH)
-print("Output directory:", OUTPUT_DIR)
-print("Predictions:", output_path.name)
-print("Per-fold metrics: AEROBLADE_Per_Fold_Results.csv")
-print("Mean +/- SD: AEROBLADE_Mean_SD.csv")
-print("Total images:", len(combined_predictions))
-print("Total folds:", len(DATASET_PAIRS))
-print("Threshold:", THRESHOLD)
+    predictions.to_excel(
+        writer,
+        sheet_name="All_Folds_Predictions",
+        index=False
+    )
+
+    fold_results.to_excel(
+        writer,
+        sheet_name="Per_Fold_Results",
+        index=False
+    )
+
+    summary.to_excel(
+        writer,
+        sheet_name="Mean_and_SD",
+        index=False
+    )
+
+
+# ============================================================
+# DISPLAY RESULTS
+# ============================================================
+
+print("\nAEROBLADE - SEVEN-FOLD RESULTS")
+
+print(fold_results.to_string(
+    index=False,
+    float_format=lambda x: f"{x:.2f}"
+))
+
+print("\nAEROBLADE - SEVEN-FOLD MEAN +/- SD")
+print(summary.to_string(index=False))
+
+print("\nAEROBLADE EVALUATION COMPLETED")
+print(f"Total samples: {len(df)}")
+print(f"Threshold: {THRESHOLD}")
+print(f"Results saved to: {output_file}")
