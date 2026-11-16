@@ -1,126 +1,269 @@
-"""Reproduce UFID seven-fold LOGRSO metrics from released image-level scores.
-
-Example:
-    python UFID_eval.py --input-file Baselines/UFID.xlsx --output-dir Results/UFID
-"""
 import argparse
+import re
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from sklearn.metrics import confusion_matrix, roc_auc_score
 
+
+# ============================================================
+# CONFIGURATION
+# ============================================================
+
+THRESHOLD = 0.50
+EXPECTED_TOTAL = 6000
+
 FOLDS = {
     1: ("StyleGAN2", "FFHQ", 500),
     2: ("SDXL", "MS-COCO", 500),
     3: ("DALL-E", "LAION", 500),
     4: ("BigGAN", "ImageNet", 250),
-    5: ("Stable Diffusion", "RAISE", 500),
+    5: ("Stable_Diffusion", "RAISE", 500),
     6: ("DiT", "ImageNet", 250),
-    7: ("DeepFloyd-IF", "LSUN", 500),
+    7: ("DeepFloyd-IF", "LSUN", 500)
 }
 
 
-SHEET = 'Image Scores'
-SCORE_COLUMN = 'Fake Probability'
-LABEL_COLUMN = 'True_Label_01'
-THRESHOLD = 0.50
+# ============================================================
+# COMMAND-LINE ARGUMENTS
+# ============================================================
+
+parser = argparse.ArgumentParser(description="UFID Evaluation")
+parser.add_argument("--input-file", type=Path, required=True)
+parser.add_argument("--output-dir", type=Path, required=True)
+args = parser.parse_args()
+
+INPUT_FILE = args.input_file
+OUTPUT_DIR = args.output_dir
 
 
-def parse_args():
-    parser = argparse.ArgumentParser(description="UFID seven-fold LOGRSO evaluation")
-    parser.add_argument("--input-file", type=Path, required=True, help="Baseline score Excel file")
-    parser.add_argument("--output-dir", type=Path, required=True, help="Directory for evaluation outputs")
-    return parser.parse_args()
+# ============================================================
+# LOAD AND VALIDATE DATA
+# ============================================================
+
+if not INPUT_FILE.is_file():
+    raise FileNotFoundError(INPUT_FILE)
+
+df = pd.read_excel(INPUT_FILE, sheet_name="Sheet1")
+df.columns = df.columns.astype(str).str.strip()
+
+required = [
+    "Image_ID",
+    "Fold",
+    "Source Dataset",
+    "True_Label",
+    "UFID_Score"
+]
+
+missing = [c for c in required if c not in df.columns]
+
+if missing:
+    raise ValueError(f"Missing columns: {missing}")
+
+if df[required].isna().any().any():
+    raise ValueError("Missing values in dataset.")
+
+df["Fold"] = pd.to_numeric(df["Fold"], errors="raise")
+df["UFID_Score"] = pd.to_numeric(
+    df["UFID_Score"], errors="raise"
+)
+
+if not np.isfinite(df["Fold"]).all():
+    raise ValueError("Invalid fold values.")
+
+if not np.isfinite(df["UFID_Score"]).all():
+    raise ValueError("Invalid UFID scores.")
+
+if not df["UFID_Score"].between(0, 1).all():
+    raise ValueError("UFID scores must be between 0 and 1.")
+
+if not (df["Fold"] % 1 == 0).all():
+    raise ValueError("Fold numbers must be integers.")
+
+df["Fold"] = df["Fold"].astype(int)
+
+df["True_Label"] = (
+    df["True_Label"].astype(str).str.strip().str.upper()
+)
+
+df["Source Dataset"] = (
+    df["Source Dataset"].astype(str).str.strip()
+)
+
+if not df["True_Label"].isin(["AI", "REAL"]).all():
+    raise ValueError("Labels must be AI or Real.")
+
+if not df["Fold"].isin(FOLDS).all():
+    raise ValueError("Invalid fold numbers.")
+
+if len(df) != EXPECTED_TOTAL:
+    raise ValueError(
+        f"Expected {EXPECTED_TOTAL} samples; found {len(df)}."
+    )
+
+if df.duplicated(["Fold", "Image_ID"]).any():
+    raise ValueError("Duplicate Fold and Image_ID combinations.")
 
 
-def evaluate(group):
-    y = group["Actual_Label"].to_numpy()
-    pred = group["Predicted_Label"].to_numpy()
-    score = group["Detection_Score"].to_numpy()
-    tn, fp, fn, tp = confusion_matrix(y, pred, labels=[0, 1]).ravel()
-    return {
-        "Total": len(group), "Real": int((y == 0).sum()), "AI": int((y == 1).sum()),
-        "TP": int(tp), "TN": int(tn), "FP": int(fp), "FN": int(fn),
-        "Accuracy": (tp + tn) / len(group) * 100,
-        "TPR": tp / (tp + fn) * 100,
-        "FPR": fp / (fp + tn) * 100,
-        "AUC": roc_auc_score(y, score) * 100,
-    }
+# ============================================================
+# VERIFY SOURCE ASSIGNMENTS
+# ============================================================
+
+def normalize_name(value):
+    return re.sub(r"[^a-z0-9]", "", str(value).lower())
 
 
-def main():
-    args = parse_args()
-    input_file = args.input_file.expanduser().resolve()
-    output_dir = args.output_dir.expanduser().resolve()
-    if not input_file.is_file():
-        raise FileNotFoundError(f"Input workbook not found: {input_file}")
-    df = pd.read_excel(input_file, sheet_name=SHEET)
-    df.columns = df.columns.astype(str).str.strip()
-    image_col = "Image_ID"
-    required = ["Fold", LABEL_COLUMN, SCORE_COLUMN, image_col]
-    missing = [c for c in required if c not in df.columns]
-    if missing:
-        raise ValueError(f"Missing columns in {input_file}: {missing}")
-    if df[required].isna().any().any():
-        raise ValueError("Missing values in required dataset columns")
-    df["Fold"] = pd.to_numeric(df["Fold"], errors="raise")
-    df[LABEL_COLUMN] = pd.to_numeric(df[LABEL_COLUMN], errors="raise")
-    df[SCORE_COLUMN] = pd.to_numeric(df[SCORE_COLUMN], errors="raise")
-    if not df["Fold"].isin(FOLDS).all() or not (df["Fold"] % 1 == 0).all():
-        raise ValueError("Fold values must be integers 1 to 7")
-    if not df[LABEL_COLUMN].isin([0, 1]).all():
-        raise ValueError("Ground truth labels must be 0 (Real) or 1 (AI)")
-    if not np.isfinite(df[SCORE_COLUMN]).all():
-        raise ValueError("Prediction scores must be finite")
-    if not df[SCORE_COLUMN].between(0, 1).all():
-        raise ValueError("Fake Probability values must be between 0 and 1")
-    df["Fold"] = df["Fold"].astype(int)
-    if len(df) != sum(2*n for _, _, n in FOLDS.values()):
-        raise ValueError(f"Expected 6000 samples, found {len(df)}")
-    if df.duplicated(subset=["Fold", image_col]).any():
-        raise ValueError("Duplicate (Fold, Image_ID) pairs")
-    df["Actual_Label"] = df[LABEL_COLUMN].astype(int)
-    df["Detection_Score"] = df[SCORE_COLUMN]
-    df["Predicted_Label"] = (df[SCORE_COLUMN] >= THRESHOLD).astype(int)
-    rows = []
-    for fold, (ai_source, real_source, expected_n) in FOLDS.items():
-        group = df.loc[df["Fold"] == fold]
-        ai_group = group.loc[group["Actual_Label"] == 1]
-        real_group = group.loc[group["Actual_Label"] == 0]
-        if len(ai_group) != expected_n or len(real_group) != expected_n:
-            raise ValueError(f"Fold {fold} expected {expected_n} records per class, "
-                             f"found {len(ai_group)} AI and {len(real_group)} Real")
-        if "Source Dataset" in df.columns:
-            ai_values = ai_group["Source Dataset"].astype(str).str.strip()
-            real_values = real_group["Source Dataset"].astype(str).str.strip()
-            if not ai_values.eq(ai_source).all() or not real_values.eq(real_source).all():
-                raise ValueError(f"Fold {fold} source mismatch (expected {ai_source} + {real_source})")
-        rows.append({"Fold": fold, "Dataset Pair": f"{ai_source} + {real_source}", **evaluate(group)})
-    folds = pd.DataFrame(rows)
-    cols = ["Accuracy", "TPR", "FPR", "AUC"]
-    means, stds = folds[cols].mean(), folds[cols].std(ddof=1)
-    summary = pd.DataFrame({"Metric": cols, "Mean": means.values, "SD": stds.values,
-                            "Mean +/- SD": [f"{means[m]:.2f} +/- {stds[m]:.2f}" for m in cols]})
-    predictions = pd.DataFrame({
-        "No.": np.arange(1, len(df) + 1),
-        "image_name": df[image_col].to_numpy(),
-        "Score": df[SCORE_COLUMN].to_numpy(),
-        "class_label": np.where(df["Actual_Label"] == 1, "AI", "Real"),
-        "Actual_Label": df["Actual_Label"].to_numpy(),
-        "Predicted_Label": df["Predicted_Label"].to_numpy(),
+for fold, (ai_source, real_source, expected_n) in FOLDS.items():
+
+    group = df[df["Fold"] == fold]
+
+    ai = group[group["True_Label"] == "AI"]
+    real = group[group["True_Label"] == "REAL"]
+
+    if len(ai) != expected_n or len(real) != expected_n:
+        raise ValueError(f"Incorrect class counts in Fold {fold}.")
+
+    if not ai["Source Dataset"].map(normalize_name).eq(
+        normalize_name(ai_source)
+    ).all():
+        raise ValueError(f"Incorrect AI source in Fold {fold}.")
+
+    if not real["Source Dataset"].map(normalize_name).eq(
+        normalize_name(real_source)
+    ).all():
+        raise ValueError(f"Incorrect Real source in Fold {fold}.")
+
+    print(f"Fold {fold}: {ai_source} + {real_source} - PASSED")
+
+
+# ============================================================
+# GENERATE PREDICTIONS
+# ============================================================
+
+df["Actual_Label"] = (
+    df["True_Label"] == "AI"
+).astype(int)
+
+df["Predicted_Label"] = (
+    df["UFID_Score"] >= THRESHOLD
+).astype(int)
+
+
+# ============================================================
+# SEVEN-FOLD EVALUATION
+# ============================================================
+
+results = []
+
+for fold, (ai_source, real_source, expected_n) in FOLDS.items():
+
+    group = df[df["Fold"] == fold]
+
+    y_true = group["Actual_Label"]
+    y_pred = group["Predicted_Label"]
+    scores = group["UFID_Score"]
+
+    tn, fp, fn, tp = confusion_matrix(
+        y_true, y_pred, labels=[0, 1]
+    ).ravel()
+
+    results.append({
+        "Fold": fold,
+        "Dataset Pair": f"{ai_source.replace('_', ' ')} + {real_source}",
+        "Total": len(group),
+        "AI": int((y_true == 1).sum()),
+        "Real": int((y_true == 0).sum()),
+        "TP": int(tp),
+        "TN": int(tn),
+        "FP": int(fp),
+        "FN": int(fn),
+        "Accuracy (%)": (tp + tn) / len(group) * 100,
+        "TPR (%)": tp / (tp + fn) * 100,
+        "FPR (%)": fp / (fp + tn) * 100,
+        "AUC (%)": roc_auc_score(y_true, scores) * 100
     })
-    output_dir.mkdir(parents=True, exist_ok=True)
-    predictions.to_excel(output_dir / "UFID_All_7_Folds_Predictions.xlsx",
-                         sheet_name="All_Folds_Predictions", index=False)
-    folds.to_csv(output_dir / "UFID_Per_Fold_Results.csv", index=False)
-    summary.to_csv(output_dir / "UFID_Mean_SD.csv", index=False)
-    print("\nUFID - PER-FOLD RESULTS")
-    print(folds.to_string(index=False, float_format=lambda value: f"{value:.2f}"))
-    print("\nUFID - SEVEN-FOLD MEAN +/- SAMPLE SD")
-    print(summary.to_string(index=False))
-    print(f"\nResults saved to: {output_dir}")
+
+fold_results = pd.DataFrame(results)
 
 
-if __name__ == "__main__":
-    main()
+# ============================================================
+# MEAN AND STANDARD DEVIATION
+# ============================================================
+
+metrics = [
+    "Accuracy (%)",
+    "TPR (%)",
+    "FPR (%)",
+    "AUC (%)"
+]
+
+means = fold_results[metrics].mean()
+stds = fold_results[metrics].std(ddof=1)
+
+summary = pd.DataFrame({
+    "Metric": metrics,
+    "Mean": [means[m] for m in metrics],
+    "SD": [stds[m] for m in metrics],
+    "Mean +/- SD": [
+        f"{means[m]:.2f} +/- {stds[m]:.2f}"
+        for m in metrics
+    ]
+})
+
+
+# ============================================================
+# IMAGE-LEVEL PREDICTIONS
+# ============================================================
+
+predictions = pd.DataFrame({
+    "No.": np.arange(1, len(df) + 1),
+    "image_name": df["Image_ID"],
+    "Score": df["UFID_Score"],
+    "class_label": df["True_Label"],
+    "Actual_Label": df["Actual_Label"],
+    "Predicted_Label": df["Predicted_Label"]
+})
+
+
+# ============================================================
+# SAVE RESULTS
+# ============================================================
+
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+predictions.to_excel(
+    OUTPUT_DIR / "UFID_All_7_Folds_Predictions.xlsx",
+    sheet_name="Sheet1",
+    index=False
+)
+
+fold_results.to_csv(
+    OUTPUT_DIR / "UFID_Per_Fold_Results.csv",
+    index=False
+)
+
+summary.to_csv(
+    OUTPUT_DIR / "UFID_Mean_SD.csv",
+    index=False
+)
+
+
+# ============================================================
+# DISPLAY RESULTS
+# ============================================================
+
+print("\nUFID - SEVEN-FOLD RESULTS")
+
+print(fold_results.to_string(
+    index=False,
+    float_format=lambda x: f"{x:.2f}"
+))
+
+print("\nUFID - SEVEN-FOLD MEAN +/- SD")
+print(summary.to_string(index=False))
+
+print("\nUFID EVALUATION COMPLETED")
+print(f"Total samples: {len(df)}")
+print(f"Threshold: {THRESHOLD}")
+print(f"Results saved to: {OUTPUT_DIR}")
