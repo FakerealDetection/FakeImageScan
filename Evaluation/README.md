@@ -401,9 +401,9 @@ FakeImageScan is evaluated under six perturbation conditions across seven LOGRSO
 
 ```bash
 python FakeimageScan_Perturbation_eval.py \
-  --train-dir "Perturbation/Training_Pairs" \
-  --test-dir "Perturbation/Testing_Pairs" \
-  --output-dir "Results/Perturbation"
+  --train-dir "path/to/Training_Pairs" \
+  --test-dir "path/to/Testing_Pairs" \
+  --output-dir "path/to/Results/Perturbation"
 ```
 
 **Outputs**
