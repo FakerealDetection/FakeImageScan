@@ -1,16 +1,3 @@
-
-#!/usr/bin/env python3
-
-"""
-FakeImageScan: Seven-Fold LOGRSO Evaluation
-
-Usage:
-python FakeImageScan_eval.py \
-    --train-dir "FakeImageScan/Training_Pairs" \
-    --test-dir "FakeImageScan/Testing_Pairs" \
-    --output-dir "Results/FakeImageScan"
-"""
-
 import argparse
 import re
 from pathlib import Path
@@ -119,8 +106,6 @@ def parse_arguments():
 
 def normalize_name(name):
 
-    """Remove spaces, punctuation, and case differences."""
-
     return re.sub(
         r"[^a-z0-9]",
         "",
@@ -129,8 +114,6 @@ def normalize_name(name):
 
 
 def find_matching_file(folder, pair_key):
-
-    """Find exactly one workbook for a LOGRSO pair."""
 
     if not folder.is_dir():
 
@@ -164,8 +147,6 @@ def find_matching_file(folder, pair_key):
 # ============================================================
 
 def load_excel(path):
-
-    """Load the worksheet containing all required features."""
 
     if not path.is_file():
 
@@ -216,8 +197,6 @@ def load_excel(path):
 
 def encode_labels(df):
 
-    """AI-generated = 1, Real = 0."""
-
     labels = (
         df["class_label"]
         .astype(str)
@@ -253,18 +232,6 @@ def encode_labels(df):
 # ============================================================
 
 def normalize_source_value(value):
-
-    """
-    Extract source names from source_group or image_name.
-
-    Supported examples:
-
-    Test-StyleGAN2_0001.png  -> stylegan2
-    Test-StyleGAN2__1       -> stylegan2
-    Train-FFHQ_0001.png     -> ffhq
-    StyleGAN2               -> stylegan2
-    Stable_Diffusion_0001   -> stablediffusion
-    """
 
     if pd.isna(value):
         return np.nan
@@ -306,13 +273,6 @@ def normalize_source_value(value):
 
 
 def get_source_groups(df):
-
-    """
-    Extract source groups.
-
-    source_group is preferred when available.
-    Missing source_group values can fall back to image_name.
-    """
 
     if "source_group" in df.columns:
 
@@ -365,15 +325,6 @@ def get_source_groups(df):
 
 def canonical_image_id(value):
 
-    """
-    Normalize image IDs for train/test overlap checking.
-
-    Train-StyleGAN2_0001.png
-    Test-StyleGAN2_0001.png
-
-    Both resolve to the same canonical identifier.
-    """
-
     if pd.isna(value):
         return None
 
@@ -417,14 +368,6 @@ def canonical_image_id(value):
 
 def verify_split(train_df, test_df, pair_key):
 
-    """
-    Verify:
-
-    1. Held-out generator is absent from AI training samples.
-    2. Held-out real source is absent from real training samples.
-    3. Testing sources match their class labels.
-    4. Training and testing image IDs do not overlap.
-    """
 
     generator, real_source = PAIR_SOURCES[pair_key]
 
