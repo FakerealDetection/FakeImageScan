@@ -32,7 +32,7 @@ FakeImageScan consists of **two complementary pathways** that operate in paralle
 
 The FakeImageScan dataset is publicly available and can be downloaded from the link below:
 
-👉 **[Download Dataset](https://drive.google.com/file/d/1ZQOSA7dLzupo2OOEqztl6VcHXm3lkvdS/view?usp=sharing)**
+👉 **[Download Dataset](https://drive.google.com/drive/folders/1dAyu6jmE1WHj1P9e68v9VnUbgfUu0yrX?usp=sharing)**
 
 ---
 
